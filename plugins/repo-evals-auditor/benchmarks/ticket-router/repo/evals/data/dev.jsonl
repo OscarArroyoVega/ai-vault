@@ -1,0 +1,18 @@
+{"ticket": "I was charged twice this month", "label": "billing"}
+{"ticket": "App crashes when I upload a photo", "label": "bug"}
+{"ticket": "Do you have a student programme?", "label": "other"}
+{"ticket": "Can you send me last year's invoices?", "label": "billing"}
+{"ticket": "Export gives me an empty CSV", "label": "bug"}
+{"ticket": "Who can I talk to about a partnership", "label": "other"}
+{"ticket": "My card expired, where do I change it", "label": "billing"}
+{"ticket": "Can't log in since this morning, error 502", "label": "bug"}
+{"ticket": "Loving the new design, thanks!", "label": "other"}
+{"ticket": "why did the price go up??", "label": "billing"}
+{"ticket": "The date picker shows the wrong month", "label": "bug"}
+{"ticket": "Is there a public API?", "label": "other"}
+{"ticket": "Please cancel and refund the annual plan", "label": "billing"}
+{"ticket": "notifications arrive 3 hours late", "label": "bug"}
+{"ticket": "Where are you hiring?", "label": "other"}
+{"ticket": "VAT number is missing on the receipt", "label": "billing"}
+{"ticket": "Search returns nothing for words with accents", "label": "bug"}
+{"ticket": "How do I invite a colleague", "label": "other"}

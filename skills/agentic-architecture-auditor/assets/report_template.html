@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic Architecture Report</title>
+<style>
+:root{
+  --bg:#f7f7f5; --panel:#ffffff; --ink:#1c1d21; --muted:#62656e; --line:#dedfe3; --soft:#f0f0ee;
+  --accent:#3b4cca; --good:#1a7f4b; --bad:#b3372c; --warn:#a15c00; --edge:#5b606b; --edge-soft:#a3a7b0;
+  --code-bg:#eeeef0; --shadow:0 1px 2px rgba(0,0,0,.06); --loop:#7c3aed;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#15161a; --panel:#1d1f25; --ink:#e9e9ec; --muted:#a0a3ad; --line:#33363f; --soft:#24262d;
+    --accent:#93a0ff; --good:#5fd08f; --bad:#ff8a7d; --warn:#f0b254; --edge:#b4b8c2; --edge-soft:#70747e;
+    --code-bg:#2a2c34; --shadow:none; --loop:#c4a5ff;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-text-size-adjust:100%}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+code{font:12.5px/1.4 var(--mono);background:var(--code-bg);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+h1{font-size:24px;line-height:1.2;margin:0 0 6px}
+h2{font-size:21px;line-height:1.25;margin:0 0 4px}
+h3{font-size:15px;margin:26px 0 8px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+h4{font-size:15px;margin:0}
+p{margin:0 0 10px} ul,ol{margin:0 0 10px;padding-left:20px} li{margin:3px 0}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.top{background:var(--panel);border-bottom:1px solid var(--line);padding:18px 22px}
+.top .meta{color:var(--muted);font-size:13px;display:flex;flex-wrap:wrap;gap:4px 16px}
+.top .row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.top .actions{display:flex;gap:8px}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:0;max-width:1500px;margin:0 auto}
+nav.toc{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:18px 10px 18px 18px;font-size:13.5px}
+nav.toc a{display:block;padding:5px 8px;border-radius:6px;color:var(--ink)}
+nav.toc a:hover{background:var(--soft);text-decoration:none}
+nav.toc .grp{margin:12px 8px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+main{padding:18px 22px 80px;min-width:0}
+@media (max-width:900px){
+  .layout{display:block}
+  nav.toc{position:sticky;top:0;z-index:5;display:flex;gap:6px;overflow-x:auto;max-height:none;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);white-space:nowrap}
+  nav.toc a{background:var(--panel);border:1px solid var(--line);padding:4px 10px}
+  nav.toc .grp{display:none}
+  main{padding:14px 12px 60px}
+  .top{padding:14px 12px}
+}
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin:0 0 22px;box-shadow:var(--shadow)}
+@media (max-width:600px){section.card{padding:14px}}
+.lede{font-size:16px;color:var(--ink)}
+.sub{color:var(--muted);font-size:13.5px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:14px 0}
+.stat{background:var(--soft);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font-size:22px;line-height:1.1}
+.stat span{font-size:12px;color:var(--muted)}
+.chip{display:inline-block;font-size:11.5px;line-height:1;padding:4px 7px;border-radius:999px;border:1px solid var(--line);background:var(--soft);color:var(--ink);white-space:nowrap;vertical-align:middle}
+.chip.good{color:var(--good);border-color:currentColor;background:transparent}
+.chip.bad{color:var(--bad);border-color:currentColor;background:transparent}
+.chip.warn{color:var(--warn);border-color:currentColor;background:transparent}
+.chip.accent{color:var(--accent);border-color:currentColor;background:transparent}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}
+.tablewrap{overflow-x:auto}
+.kv{display:grid;grid-template-columns:minmax(110px,170px) 1fr;gap:6px 14px;font-size:14px}
+.kv dt{color:var(--muted)} .kv dd{margin:0;min-width:0}
+@media (max-width:600px){.kv{grid-template-columns:1fr}.kv dt{margin-top:6px}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:760px){.two{grid-template-columns:1fr}}
+.box{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.box h4{margin-bottom:6px}
+.pros h4{color:var(--good)} .cons h4{color:var(--bad)}
+
+details.x{border:1px solid var(--line);border-radius:10px;margin:8px 0;background:var(--panel)}
+details.x>summary{list-style:none;cursor:pointer;padding:10px 12px;display:flex;gap:10px;align-items:flex-start}
+details.x>summary::-webkit-details-marker{display:none}
+details.x>summary .pm{flex:0 0 22px;height:22px;border:1px solid var(--line);border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font:700 15px/1 var(--mono);color:var(--accent);background:var(--soft)}
+details.x>summary .pm::before{content:"+"}
+details.x[open]>summary .pm::before{content:"\2212"}
+details.x>summary .st{flex:1;min-width:0}
+details.x>summary .st b{font-weight:650}
+details.x>summary .st .one{display:block;color:var(--muted);font-size:13.5px}
+details.x>summary .chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:600px){details.x>summary{flex-wrap:wrap}details.x>summary .st{flex:1 1 70%}details.x>summary .chips{flex:1 1 100%;justify-content:flex-start;padding-left:32px}}
+details.x>.body{padding:4px 14px 14px 44px}
+@media (max-width:600px){details.x>.body{padding-left:14px}}
+details.x.flash{box-shadow:0 0 0 2px var(--accent)}
+.ev{font-size:13px;color:var(--muted);margin:6px 0 0;padding:0;list-style:none}
+.ev li{margin:2px 0}
+.flow{counter-reset:s;list-style:none;padding:0}
+.flow li{counter-increment:s;position:relative;padding:4px 0 4px 34px}
+.flow li::before{content:counter(s);position:absolute;left:0;top:4px;width:22px;height:22px;border-radius:50%;background:var(--soft);border:1px solid var(--line);font-size:12px;display:flex;align-items:center;justify-content:center}
+
+.dia{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin:8px 0 4px}
+.dia .bar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.dia .bar button{font-size:12px;padding:3px 8px}
+.dia .scroll{overflow:auto;padding:6px;text-align:center}
+.dia svg{max-width:100%;height:auto;display:inline-block}
+.dia.actual svg{max-width:none}
+.legend{display:flex;flex-wrap:wrap;gap:6px 12px;padding:2px 10px 8px;font-size:12px;color:var(--muted)}
+.dia details.key{border-top:1px solid var(--line)}
+.dia details.key>summary{cursor:pointer;padding:6px 10px;font-size:12px;color:var(--muted);list-style:none}
+.dia details.key>summary::-webkit-details-marker{display:none}
+.dia details.key>summary::before{content:"+ ";font-family:var(--mono);color:var(--accent)}
+.dia details.key[open]>summary::before{content:"\2212\00a0"}
+.legend .lg{display:inline-flex;align-items:center;gap:5px}
+.legend .lg i{width:14px;height:11px;border-radius:3px;border:1.6px solid var(--s);background:var(--f);display:inline-block}
+.legend .lg svg{width:30px;height:10px}
+
+/* node palette: --s stroke, --f fill */
+.t-entry,.t-output,.t-human{--s:#55606e;--f:#eef0f3}
+.t-system,.t-agent{--s:#6d28d9;--f:#f1eaff}
+.t-subagent{--s:#9333ea;--f:#f8efff}
+.t-llm{--s:#2563eb;--f:#e8f0ff}
+.t-router{--s:#b45309;--f:#fff3dc}
+.t-tool{--s:#0f766e;--f:#e2f6f3}
+.t-mcp{--s:#0e7490;--f:#e0f5fb}
+.t-prompt{--s:#64748b;--f:#f1f4f8}
+.t-code,.t-service{--s:#475569;--f:#f3f4f6}
+.t-guardrail{--s:#be123c;--f:#ffe9ee}
+.t-datastore{--s:#15803d;--f:#e6f6ea}
+.t-vector_store{--s:#4d7c0f;--f:#eff7dc}
+.t-memory{--s:#a16207;--f:#fbf3d3}
+.t-queue{--s:#c2410c;--f:#ffece0}
+.t-api{--s:#be185d;--f:#fde8f1}
+@media (prefers-color-scheme:dark){
+  .t-entry,.t-output,.t-human{--s:#9aa4b2;--f:#2a2e36}
+  .t-system,.t-agent{--s:#b79bff;--f:#2c2447}
+  .t-subagent{--s:#d0a3ff;--f:#33244a}
+  .t-llm{--s:#8ab0ff;--f:#1f2b47}
+  .t-router{--s:#f2b35a;--f:#3d2e14}
+  .t-tool{--s:#58d0c2;--f:#16332f}
+  .t-mcp{--s:#62cbe6;--f:#143039}
+  .t-prompt{--s:#a3b1c4;--f:#272c35}
+  .t-code,.t-service{--s:#a7b0bd;--f:#282b31}
+  .t-guardrail{--s:#ff8aa3;--f:#3f1c26}
+  .t-datastore{--s:#6fd08a;--f:#17321f}
+  .t-vector_store{--s:#b0d466;--f:#283314}
+  .t-memory{--s:#e6c35c;--f:#383012}
+  .t-queue{--s:#ff9f6b;--f:#3d2415}
+  .t-api{--s:#ff8fc0;--f:#3d1a2b}
+}
+svg .node .shape{fill:var(--f);stroke:var(--s);stroke-width:1.6}
+svg .node .inner{fill:none;stroke:var(--s);stroke-width:1;opacity:.55}
+svg .node .cap{font:700 8.5px var(--sans);letter-spacing:.09em;fill:var(--s)}
+svg .node .lbl{font:600 12px var(--sans);fill:var(--ink)}
+svg .node .sl{font:10px var(--mono);fill:var(--muted)}
+svg .node.clickable{cursor:pointer}
+svg .node.clickable:hover .shape,svg .node:focus-visible .shape{stroke-width:2.8}
+svg .node:focus{outline:none}
+svg .node.st-added .shape{stroke:var(--good);stroke-width:2.6}
+svg .node.st-changed .shape{stroke:var(--warn);stroke-width:2.6}
+svg .node.st-removed{opacity:.5}
+svg .node.st-removed .shape{stroke:var(--bad);stroke-dasharray:5 4}
+svg .node.st-removed .lbl{text-decoration:line-through}
+svg .badge rect{stroke:none}
+svg .badge text{font:700 8.5px var(--sans);letter-spacing:.06em;fill:#fff}
+svg .badge.added rect{fill:var(--good)} svg .badge.changed rect{fill:var(--warn)} svg .badge.removed rect{fill:var(--bad)}
+@media (prefers-color-scheme:dark){svg .badge text{fill:#111}}
+svg .edge{fill:none;stroke:var(--edge);stroke-width:1.5}
+svg .edge.s-async{stroke-dasharray:7 5}
+svg .edge.s-conditional{stroke-dasharray:2 4;stroke-linecap:round;stroke-width:1.9}
+svg .edge.s-parallel{stroke-width:3.2}
+svg .edge.s-data{stroke:var(--edge-soft);stroke-width:1.2}
+svg .edge.s-loop{stroke:var(--loop);stroke-width:1.8}
+svg .arrow.s-loop{fill:var(--loop)}
+svg .looplbl{font:600 11px var(--sans);fill:var(--loop);paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+svg .looplbl.nolim{fill:var(--bad);font-weight:750}
+svg .loopg.st-removed{opacity:.5}
+svg .edge.st-added{stroke:var(--good)} svg .edge.st-removed{stroke:var(--bad);opacity:.5;stroke-dasharray:5 4} svg .edge.st-changed{stroke:var(--warn)}
+svg .arrow{fill:var(--edge)} svg .arrow.s-data{fill:var(--edge-soft)}
+svg .arrow.st-added{fill:var(--good)} svg .arrow.st-removed{fill:var(--bad)} svg .arrow.st-changed{fill:var(--warn)}
+svg .elabel{font:11px var(--sans);fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round}
+.sev-high{border-left:4px solid var(--bad)} .sev-medium{border-left:4px solid var(--warn)} .sev-low{border-left:4px solid var(--line)}
+.dir-better{color:var(--good)} .dir-worse{color:var(--bad)} .dir-neutral,.dir-unknown{color:var(--muted)}
+.syshead{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.syshead .chips{display:flex;gap:6px;flex-wrap:wrap}
+.note{font-size:13px;color:var(--muted);border-left:3px solid var(--line);padding:2px 0 2px 10px;margin:8px 0}
+.wu-p{margin:0 0 12px;padding-left:12px;border-left:3px solid var(--line)}
+.wu-p.wu-sev-high{border-left-color:var(--bad)} .wu-p.wu-sev-medium{border-left-color:var(--warn)}
+#in-short .syshead{margin-bottom:10px}
+footer{color:var(--muted);font-size:12.5px;padding:0 22px 30px;max-width:1500px;margin:0 auto}
+@media print{
+  nav.toc,.top .actions,.dia .bar button{display:none}
+  .layout{display:block} body{background:#fff} section.card{break-inside:avoid-page;box-shadow:none}
+  details.x{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div class="top" id="top"></div>
+<div class="layout">
+  <nav class="toc" id="toc" aria-label="Contents"></nav>
+  <main id="app"></main>
+</div>
+<footer id="foot"></footer>
+<noscript><p style="padding:20px">This report needs JavaScript to draw its diagrams. Everything is in this one file and nothing is loaded from the network.</p></noscript>
+<script type="application/json" id="report-data">__REPORT_DATA__</script>
+<script>
+(function(){
+'use strict';
+var DATA;
+try { DATA = JSON.parse(document.getElementById('report-data').textContent); }
+catch (e) { document.getElementById('app').textContent = 'Report data is missing or not valid JSON: ' + e.message; return; }
+
+var SVGNS = 'http://www.w3.org/2000/svg';
+var TYPES = {
+  entry:{label:'Entry point',cap:'ENTRY',shape:'pill'},
+  output:{label:'Output',cap:'OUTPUT',shape:'pill'},
+  human:{label:'Human',cap:'HUMAN',shape:'pill'},
+  system:{label:'AI system',cap:'AI SYSTEM',shape:'double'},
+  agent:{label:'Agent (model decides next step)',chip:'Agent',cap:'AGENT',shape:'double'},
+  subagent:{label:'Subagent',cap:'SUBAGENT',shape:'double'},
+  llm:{label:'LLM call',cap:'LLM CALL',shape:'rect'},
+  router:{label:'Router / decision',cap:'ROUTER',shape:'hex'},
+  tool:{label:'Tool',cap:'TOOL',shape:'rect'},
+  mcp:{label:'MCP server',cap:'MCP',shape:'rect'},
+  prompt:{label:'Prompt / context',cap:'PROMPT',shape:'rect'},
+  code:{label:'Deterministic code',cap:'CODE',shape:'rect'},
+  service:{label:'Internal service',cap:'SERVICE',shape:'rect'},
+  guardrail:{label:'Validation / guardrail',cap:'CHECK',shape:'hex'},
+  datastore:{label:'Database',cap:'DATABASE',shape:'cyl'},
+  vector_store:{label:'Vector store',cap:'VECTOR STORE',shape:'cyl'},
+  memory:{label:'Memory / state',cap:'MEMORY',shape:'cyl'},
+  queue:{label:'Queue / background job',cap:'QUEUE',shape:'rect'},
+  api:{label:'External API',cap:'EXTERNAL API',shape:'dashed'}
+};
+var EDGE_STYLES = {
+  sync:'Call (waits for result)', async:'Async / queued', parallel:'Parallel fan-out',
+  conditional:'Conditional branch', data:'Data read / write'
+};
+var KINDS = {single_call:'Single LLM call', workflow:'Workflow (code-driven)', agent:'Agent (model-driven loop)', multi_agent:'Multi-agent system'};
+var VERDICTS = {keep:['Keep as is','good'], simplify:['Simplify','accent'], restructure:['Restructure','warn'], extend:['Extend','accent']};
+
+/* ---------- tiny DOM helpers (text only, never innerHTML) ---------- */
+function el(tag, attrs){
+  var n = document.createElement(tag), i, k;
+  if (attrs) for (k in attrs) { if (attrs[k] == null || attrs[k] === false) continue; if (k === 'class') n.className = attrs[k]; else if (k === 'text') n.textContent = attrs[k]; else n.setAttribute(k, attrs[k]); }
+  for (i = 2; i < arguments.length; i++) add(n, arguments[i]);
+  return n;
+}
+function add(parent, kid){
+  if (kid == null || kid === false) return;
+  if (Array.isArray(kid)) { kid.forEach(function(k){ add(parent, k); }); return; }
+  parent.appendChild(typeof kid === 'string' || typeof kid === 'number' ? document.createTextNode(String(kid)) : kid);
+}
+function sv(tag, attrs){
+  var n = document.createElementNS(SVGNS, tag), i, k;
+  if (attrs) for (k in attrs) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+  for (i = 2; i < arguments.length; i++) { var c = arguments[i]; if (c != null) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); }
+  return n;
+}
+function list(x){ return x == null ? [] : (Array.isArray(x) ? x : [x]); }
+function inline(text){ // `code` spans only
+  var frag = document.createDocumentFragment(), parts = String(text).split('`'), i;
+  for (i = 0; i < parts.length; i++) { if (!parts[i]) continue; frag.appendChild(i % 2 ? el('code', {text: parts[i]}) : document.createTextNode(parts[i])); }
+  return frag;
+}
+function rich(text){ // paragraphs and "- " bullet blocks
+  var frag = document.createDocumentFragment();
+  list(text).forEach(function(t){
+    String(t).split(/\n\s*\n/).forEach(function(block){
+      var lines = block.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+      if (!lines.length) return;
+      if (lines.every(function(l){ return /^[-*]\s+/.test(l); })) {
+        frag.appendChild(el('ul', null, lines.map(function(l){ return el('li', null, inline(l.replace(/^[-*]\s+/, ''))); })));
+      } else frag.appendChild(el('p', null, inline(lines.join(' '))));
+    });
+  });
+  return frag;
+}
+function bullets(items){ items = list(items); return items.length ? el('ul', null, items.map(function(t){ return el('li', null, inline(typeof t === 'string' ? t : (t.text || t.title || JSON.stringify(t)))); })) : null; }
+function evRef(e){ if (typeof e === 'string') return e; return e.file + (e.lines != null && e.lines !== '' ? ':' + e.lines : ''); }
+function evidence(items){
+  items = list(items); if (!items.length) return null;
+  return el('ul', {class:'ev'}, items.map(function(e){
+    return el('li', null, el('code', {text: evRef(e)}), (e && e.symbol) ? [' ', el('code', {text: e.symbol})] : null, (e && e.note) ? [' — ', inline(e.note)] : null);
+  }));
+}
+function chip(text, cls){ return el('span', {class:'chip' + (cls ? ' ' + cls : ''), text: text}); }
+function confChip(c){ if (!c) return null; return chip(c, c === 'verified' ? 'good' : (c === 'inferred' ? 'warn' : '')); }
+function expander(id, title, one, chips, body, open){
+  var d = el('details', {class:'x', id:id, open: open ? '' : null},
+    el('summary', null, el('span', {class:'pm', 'aria-hidden':'true'}),
+      el('span', {class:'st'}, el('b', null, inline(title)), one ? el('span', {class:'one'}, inline(one)) : null),
+      chips && chips.length ? el('span', {class:'chips'}, chips) : null),
+    el('div', {class:'body'}, body));
+  return d;
+}
+function reveal(id){
+  var t = document.getElementById(id); if (!t) return;
+  var p = t; while (p) { if (p.tagName === 'DETAILS') p.open = true; p = p.parentElement; }
+  t.scrollIntoView({behavior:'smooth', block:'start'});
+  t.classList.add('flash'); setTimeout(function(){ t.classList.remove('flash'); }, 1600);
+}
+function slug(s){ return String(s).replace(/[^A-Za-z0-9_-]+/g, '-'); }
+
+/* ---------- diagram layout: layered, top to bottom ---------- */
+var NODE_W = 174, GAP_X = 34, GAP_Y = 66, PAD = 30, DUMMY_W = 16;
+function wrap(text, max, maxLines){
+  var words = String(text == null ? '' : text).split(/\s+/).filter(Boolean), lines = [], cur = '';
+  words.forEach(function(w){
+    while (w.length > max) { if (cur) { lines.push(cur); cur = ''; } lines.push(w.slice(0, max - 1) + '‐'); w = w.slice(max - 1); }
+    if (!cur) cur = w; else if ((cur + ' ' + w).length <= max) cur += ' ' + w; else { lines.push(cur); cur = w; }
+  });
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) { lines = lines.slice(0, maxLines); lines[maxLines - 1] = lines[maxLines - 1].slice(0, max - 1) + '…'; }
+  return lines.length ? lines : [''];
+}
+function clipPath(s, max){ s = String(s); return s.length <= max ? s : '…' + s.slice(s.length - max + 1); }
+function measure(n){
+  n._lines = wrap(n.label || n.id, 21, 3);
+  n._sub = n.sublabel ? clipPath(n.sublabel, 27) : null;
+  var shape = (TYPES[n.type] || TYPES.code).shape;
+  return 10 + 10 + 5 + n._lines.length * 15 + (n._sub ? 14 : 0) + 8 + (shape === 'cyl' ? 9 : 0);
+}
+function loopSpec(ref, selfEdge){
+  var L = ref.loop;
+  if (!L && !selfEdge) return null;
+  if (typeof L === 'string') L = {until:L};
+  L = L || {};
+  var until = L.until || (selfEdge && selfEdge.label) || 'it decides to stop';
+  var max = L.max == null ? '' : String(L.max).trim();
+  var limited = !!max && !/^(none|no|null|unbounded|unlimited|no limit|-)$/i.test(max);
+  var inherit = (ref.status === 'added' || ref.status === 'removed') ? ref.status : null;
+  return {until:until, max:max, limited:limited, status:L.status || (selfEdge && selfEdge.status) || inherit, style:(selfEdge && selfEdge.style) || 'sync'};
+}
+function layoutGraph(nodesIn, edgesIn){
+  var nodes = nodesIn.map(function(n, i){ return {ref:n, id:n.id, i:i, w:NODE_W, h:measure(n), dummy:false}; });
+  var byId = {}; nodes.forEach(function(n){ byId[n.id] = n; });
+  var edges = [];
+  edgesIn.forEach(function(e, k){
+    var a = byId[e.from], b = byId[e.to]; if (!a || !b) return;
+    if (a === b) { a.selfEdge = e; return; }
+    edges.push({ref:e, k:k, a:a, b:b, rev:false});
+  });
+  // a node that repeats (an agent's tool loop, a retry) gets a loop arrow and a label on its right
+  nodes.forEach(function(n){
+    var L = loopSpec(n.ref, n.selfEdge); n.ex = 0; if (!L) return;
+    n.loop = L;
+    n.loopLines = wrap('until ' + L.until, 24, 2).concat([L.limited ? 'max ' + L.max : 'no step limit']);
+    n.loopLines[0] = '\u21BB ' + n.loopLines[0];
+    n.ex = 36 + Math.max.apply(null, n.loopLines.map(function(t){ return t.length * 6.3; })) + 6;
+  });
+  // 1. break cycles (depth-first; an edge back to a node on the stack is drawn against the flow)
+  nodes.forEach(function(n){ n.out = []; n.state = 0; n.indeg = 0; });
+  edges.forEach(function(e){ e.a.out.push(e); e.b.indeg++; });
+  function dfs(n){ n.state = 1; n.out.forEach(function(e){ if (e.b.state === 1) e.rev = true; else if (e.b.state === 0) dfs(e.b); }); n.state = 2; }
+  nodes.forEach(function(n){ if (n.indeg === 0 && n.state === 0) dfs(n); });
+  nodes.forEach(function(n){ if (n.state === 0) dfs(n); });
+  edges.forEach(function(e){ e.u = e.rev ? e.b : e.a; e.v = e.rev ? e.a : e.b; e.back = e.rev && e.ref.dir !== 'both'; });
+  // 2. ranks: longest path, then pull sources down next to what they feed
+  nodes.forEach(function(n){ n.rank = 0; n.din = 0; n.dout = []; n.dinE = []; });
+  edges.forEach(function(e){ e.v.din++; e.u.dout.push(e); e.v.dinE.push(e); });
+  var q = nodes.filter(function(n){ return n.din === 0; }), n0;
+  while (q.length) { n0 = q.shift(); n0.dout.forEach(function(e){ e.v.rank = Math.max(e.v.rank, n0.rank + 1); if (--e.v.din === 0) q.push(e.v); }); }
+  nodes.forEach(function(n){ if (!n.dinE.length && n.dout.length) n.rank = Math.min.apply(null, n.dout.map(function(e){ return e.v.rank; })) - 1; });
+  var minR = Math.min.apply(null, nodes.map(function(n){ return n.rank; }).concat([0]));
+  nodes.forEach(function(n){ n.rank -= minR; });
+  // 3. layers, with invisible waypoints for edges that span more than one layer
+  var layers = [];
+  function put(n, r){ n.rank = r; (layers[r] = layers[r] || []).push(n); n.up = []; n.down = []; }
+  nodes.forEach(function(n){ put(n, n.rank); });
+  for (var r0 = 0; r0 < layers.length; r0++) if (!layers[r0]) layers[r0] = [];
+  var segs = [];
+  edges.forEach(function(e){
+    if (e.back) { e.chain = [e.u, e.v]; return; }   // drawn as a loop around the side, not through the layers
+    var prev = e.u; e.chain = [e.u];
+    for (var r = e.u.rank + 1; r < e.v.rank; r++) { var d = {dummy:true, w:DUMMY_W, h:0, id:'_w' + e.k + '_' + r}; put(d, r); segs.push([prev, d]); e.chain.push(d); prev = d; }
+    segs.push([prev, e.v]); e.chain.push(e.v);
+  });
+  segs.forEach(function(s){ s[0].down.push(s[1]); s[1].up.push(s[0]); });
+  // 4. order within layers to reduce crossings (barycentre sweeps, keep the best)
+  layers.forEach(function(L){ L.forEach(function(n, i){ n.pos = i; }); });
+  function avg(a){ var s = 0; a.forEach(function(x){ s += x; }); return s / a.length; }
+  function sweep(down){
+    var r, L;
+    for (r = down ? 1 : layers.length - 2; down ? r < layers.length : r >= 0; r += down ? 1 : -1) {
+      L = layers[r];
+      L.forEach(function(n){ var ns = down ? n.up : n.down; n.bc = ns.length ? avg(ns.map(function(x){ return x.pos; })) : n.pos; });
+      L.sort(function(a, b){ return a.bc - b.bc || a.pos - b.pos; });
+      L.forEach(function(n, i){ n.pos = i; });
+    }
+  }
+  function crossings(){ var c = 0, i, j, a, b; for (i = 0; i < segs.length; i++) for (j = i + 1; j < segs.length; j++) { a = segs[i]; b = segs[j]; if (a[0].rank !== b[0].rank) continue; if ((a[0].pos - b[0].pos) * (a[1].pos - b[1].pos) < 0) c++; } return c; }
+  function snap(){ return layers.map(function(L){ return L.slice(); }); }
+  var best = snap(), bestC = crossings(), it, c;
+  for (it = 0; it < 14 && bestC > 0; it++) { sweep(it % 2 === 0); c = crossings(); if (c < bestC) { bestC = c; best = snap(); } }
+  layers = best; layers.forEach(function(L){ L.forEach(function(n, i){ n.pos = i; }); });
+  // 5. x coordinates: pull each node toward its neighbours while keeping order and spacing
+  function gap(a, b){ return a.dummy && b.dummy ? 10 : (a.dummy || b.dummy ? 20 : GAP_X); }
+  layers.forEach(function(L){ var x = 0; L.forEach(function(n, i){ if (i) x += (L[i - 1].w + n.w) / 2 + gap(L[i - 1], n) + (L[i - 1].ex || 0); n.x = x; }); });
+  function place(L, key){
+    if (!L.length) return;
+    var off = [0], i, d = [], blocks = [], b, m;
+    for (i = 1; i < L.length; i++) off[i] = off[i - 1] + (L[i - 1].w + L[i].w) / 2 + gap(L[i - 1], L[i]) + (L[i - 1].ex || 0);
+    L.forEach(function(n, i){ var ns = n[key]; d[i] = (ns.length ? avg(ns.map(function(x){ return x.x; })) : n.x) - off[i]; });
+    for (i = 0; i < d.length; i++) {
+      blocks.push({s:d[i], n:1});
+      while (blocks.length > 1 && blocks[blocks.length - 2].s / blocks[blocks.length - 2].n > blocks[blocks.length - 1].s / blocks[blocks.length - 1].n) { b = blocks.pop(); m = blocks[blocks.length - 1]; m.s += b.s; m.n += b.n; }
+    }
+    i = 0; blocks.forEach(function(bl){ for (var j = 0; j < bl.n; j++, i++) L[i].x = bl.s / bl.n + off[i]; });
+  }
+  for (it = 0; it < 10; it++) {
+    for (var r1 = 1; r1 < layers.length; r1++) place(layers[r1], 'up');
+    for (var r2 = layers.length - 2; r2 >= 0; r2--) place(layers[r2], 'down');
+  }
+  var all = []; layers.forEach(function(L){ all = all.concat(L); });
+  var minX = Math.min.apply(null, all.map(function(n){ return n.x - n.w / 2; }));
+  all.forEach(function(n){ n.x += PAD - minX; });
+  // 6. y coordinates
+  var y = PAD, hasLabels = edgesIn.some(function(e){ return e.label; });
+  layers.forEach(function(L){
+    var h = Math.max.apply(null, L.map(function(n){ return n.h; }).concat([0]));
+    L.forEach(function(n){ n.y = y + h / 2; n.top = y; n.bot = y + h; });
+    y += h + (hasLabels ? GAP_Y : GAP_Y - 14);
+  });
+  var width = Math.max.apply(null, all.map(function(n){ return n.x + n.w / 2 + (n.ex || 0); })) + PAD;
+  var height = y - (hasLabels ? GAP_Y : GAP_Y - 14) + PAD;
+  return {nodes:nodes, edges:edges, width:width, height:height};
+}
+function bez(p0, p1){ var dy = (p1.y - p0.y) * 0.5; return {p0:p0, c1:{x:p0.x, y:p0.y + dy}, c2:{x:p1.x, y:p1.y - dy}, p1:p1}; }
+function bezAt(s, t){ var u = 1 - t; return {x:u*u*u*s.p0.x + 3*u*u*t*s.c1.x + 3*u*t*t*s.c2.x + t*t*t*s.p1.x, y:u*u*u*s.p0.y + 3*u*u*t*s.c1.y + 3*u*t*t*s.c2.y + t*t*t*s.p1.y}; }
+
+var diagramSeq = 0;
+function renderDiagram(diagram, opts){
+  opts = opts || {};
+  var nodesIn = list(diagram && diagram.nodes), edgesIn = list(diagram && diagram.edges);
+  if (!nodesIn.length) return el('p', {class:'sub', text:'No diagram provided.'});
+  var uid = 'd' + (++diagramSeq), G = layoutGraph(nodesIn, edgesIn);
+  var svg = sv('svg', {role:'img', 'aria-label':opts.title || 'Architecture diagram'});
+  var bx0 = 0, by0 = 0, bx1 = G.width, by1 = G.height;   // grows as loops are drawn outside the layout
+  var defs = sv('defs'); svg.appendChild(defs);
+  var markers = {};
+  function marker(style, status){
+    var key = (style || 'sync') + '-' + (status || 'x'); if (markers[key]) return markers[key];
+    // loop arrows use their own colour
+    var id = uid + '-m-' + key;
+    defs.appendChild(sv('marker', {id:id, viewBox:'0 0 10 10', refX:'9', refY:'5', markerWidth:'9', markerHeight:'9', markerUnits:'userSpaceOnUse', orient:'auto-start-reverse'},
+      sv('path', {d:'M0,0.6 L10,5 L0,9.4 z', class:'arrow s-' + (style || 'sync') + (status ? ' st-' + status : '')})));
+    return (markers[key] = 'url(#' + id + ')');
+  }
+  // ports: spread several edges along a node's top or bottom side
+  G.nodes.forEach(function(n){ n.pTop = []; n.pBot = []; });
+  G.edges.forEach(function(e){ if (e.back) return; e.chain[0].pBot.push(e); e.chain[e.chain.length - 1].pTop.push(e); });
+  G.nodes.forEach(function(n){
+    function assign(arr, far, key){
+      arr.sort(function(a, b){ return far(a).x - far(b).x || a.k - b.k; });
+      var step = arr.length > 1 ? Math.min(20, (n.w - 70) / (arr.length - 1)) : 0;
+      arr.forEach(function(e, i){ e[key] = n.x + (i - (arr.length - 1) / 2) * step; });
+    }
+    assign(n.pBot, function(e){ return e.chain[1]; }, 'x0');
+    assign(n.pTop, function(e){ return e.chain[e.chain.length - 2]; }, 'x1');
+  });
+  var gE = sv('g'), gN = sv('g'), gL = sv('g'), placed = [];
+  // edges that go back to an earlier step: a rounded loop around the side, in the nearest free lane
+  var backs = G.edges.filter(function(e){ return e.back; });
+  backs.sort(function(a, b){ return (a.a.rank - a.b.rank) - (b.a.rank - b.b.rank) || a.k - b.k; });
+  var outC = {}, inC = {}, lanes = [];
+  function lr(n){ return {l:n.x - n.w / 2, r:n.x + n.w / 2 + (n.ex || 0)}; }
+  backs.forEach(function(e, k){
+    var S = e.a, T = e.b, style = e.ref.style || 'sync', status = e.ref.status, isLoop = style !== 'data', rr = 8;
+    var obs = G.nodes.filter(function(n){ return !n.dummy && n.rank >= T.rank && n.rank <= S.rank; }).map(lr);
+    var sy = S.bot + 12 + 5 * (k % 5), ty = T.top - 12 - 5 * (k % 5);
+    function free(X){
+      for (var i = 0; i < obs.length; i++) if (X > obs[i].l - 12 && X < obs[i].r + 12) return {node:obs[i]};
+      for (var j = 0; j < lanes.length; j++) if (Math.abs(X - lanes[j].x) < 10 && lanes[j].y0 < sy && lanes[j].y1 > ty) return {lane:lanes[j]};
+      return null;
+    }
+    function lane(dir){
+      var X = dir < 0 ? Math.min(lr(S).l, lr(T).l) - 18 : Math.max(lr(S).r, lr(T).r) + 18, c, guard = 0;
+      while ((c = free(X)) && guard++ < 80) X = c.node ? (dir < 0 ? c.node.l - 18 : c.node.r + 18) : c.lane.x + 12 * dir;
+      return X;
+    }
+    var ko = outC[S.id] = (outC[S.id] || 0) + 1, ki = inC[T.id] = (inC[T.id] || 0) + 1;
+    var XL = lane(-1), XR = lane(1);
+    var sxL = S.x - S.w / 2 + 22 + 10 * (ko - 1), txL = T.x - T.w / 2 + 22 + 10 * (ki - 1);
+    var sxR = S.x + S.w / 2 - 22 - 10 * (ko - 1), txR = T.x + T.w / 2 - 22 - 10 * (ki - 1);
+    var left = (sxL - XL) + (txL - XL) <= (XR - sxR) + (XR - txR);
+    var X = left ? XL : XR, sx = left ? sxL : sxR, tx = left ? txL : txR, s = left ? 1 : -1;
+    lanes.push({x:X, y0:ty, y1:sy});
+    var d = 'M' + sx + ',' + S.y + ' V' + (sy - rr) + ' Q' + sx + ',' + sy + ' ' + (sx - s * rr) + ',' + sy + ' H' + (X + s * rr) + ' Q' + X + ',' + sy + ' ' + X + ',' + (sy - rr) +
+            ' V' + (ty + rr) + ' Q' + X + ',' + ty + ' ' + (X + s * rr) + ',' + ty + ' H' + (tx - s * rr) + ' Q' + tx + ',' + ty + ' ' + tx + ',' + (ty + rr) + ' V' + T.top;
+    gE.appendChild(sv('path', {d:d, class:'edge s-' + style + (isLoop ? ' s-loop' : '') + (status ? ' st-' + status : ''), 'marker-end':marker(isLoop ? 'loop' : style, status)}));
+    var hw = 0;
+    if (e.ref.label) {
+      var text = (isLoop ? '↻ ' : '') + e.ref.label; hw = text.length * 3.2 + 6;
+      // outside every box: write it on the vertical run; otherwise on the run under the source, clear of other labels
+      var outer = left ? obs.every(function(o){ return X < o.l; }) : obs.every(function(o){ return X > o.r; });
+      var cands = outer ? [[X, (sy + ty) / 2], [X, (sy + ty) / 2 - 16], [X, (sy + ty) / 2 + 16]]
+                        : [[(sx + X) / 2, sy], [(sx + X) / 2, sy + 13], [(tx + X) / 2, ty], [(tx + X) / 2, ty - 13]];
+      var p = cands[0];
+      for (var ci = 0; ci < cands.length; ci++) {
+        var q = cands[ci];
+        if (!placed.some(function(b){ return Math.abs(b.x - q[0]) < b.hw + hw && Math.abs(b.y - q[1]) < 14; })) { p = q; break; }
+      }
+      placed.push({x:p[0], y:p[1], hw:hw});
+      gL.appendChild(sv('text', {x:p[0].toFixed(1), y:(p[1] + 3.5).toFixed(1), 'text-anchor':'middle', class:isLoop ? 'looplbl' : 'elabel'}, text));
+      bx0 = Math.min(bx0, p[0] - hw - 6); bx1 = Math.max(bx1, p[0] + hw + 6);
+    }
+    bx0 = Math.min(bx0, X - 10); bx1 = Math.max(bx1, X + 10); by0 = Math.min(by0, ty - 10); by1 = Math.max(by1, sy + 10);
+  });
+  G.edges.forEach(function(e){
+    if (e.back) return;
+    var ch = e.chain, pts = [{x:e.x0, y:ch[0].bot}], segs = [], d, i, style = e.ref.style || 'sync', status = e.ref.status;
+    d = 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
+    var cur = pts[0];
+    for (i = 1; i < ch.length; i++) {
+      var last = i === ch.length - 1, tgt = last ? {x:e.x1, y:ch[i].top} : {x:ch[i].x, y:ch[i].top - 0.01};
+      var s = bez(cur, tgt); segs.push(s);
+      d += ' C' + s.c1.x.toFixed(1) + ',' + s.c1.y.toFixed(1) + ' ' + s.c2.x.toFixed(1) + ',' + s.c2.y.toFixed(1) + ' ' + tgt.x.toFixed(1) + ',' + tgt.y.toFixed(1);
+      cur = tgt;
+      if (!last && ch[i].bot > ch[i].top) { cur = {x:ch[i].x, y:ch[i].bot}; d += ' L' + cur.x.toFixed(1) + ',' + cur.y.toFixed(1); }
+    }
+    var both = e.ref.dir === 'both', attrs = {d:d, class:'edge s-' + style + (status ? ' st-' + status : '')};
+    if (both || !e.rev) attrs['marker-end'] = marker(style, status);
+    if (both || e.rev) attrs['marker-start'] = marker(style, status);
+    gE.appendChild(sv('path', attrs));
+    if (e.ref.label) {
+      // try a few positions along the curve and take the first that does not sit on another label
+      var mid = segs[Math.floor((segs.length - 1) / 2)], text = (style === 'parallel' ? '∥ ' : '') + e.ref.label;
+      var hw = text.length * 3.1 + 5, cands = [0.5, 0.2, 0.8, 0.36, 0.64, 0.12, 0.88], p = null, ci, q;
+      for (ci = 0; ci < cands.length; ci++) {
+        q = bezAt(mid, cands[ci]);
+        if (!placed.some(function(b){ return Math.abs(b.x - q.x) < b.hw + hw && Math.abs(b.y - q.y) < 14; })) { p = q; break; }
+      }
+      if (!p) p = bezAt(mid, 0.5);
+      placed.push({x:p.x, y:p.y, hw:hw});
+      gL.appendChild(sv('text', {x:p.x.toFixed(1), y:(p.y + 3.5).toFixed(1), 'text-anchor':'middle', class:'elabel'}, text));
+    }
+  });
+  // a node that repeats: a circular arrow on its right side, with what ends it and the step limit
+  G.nodes.forEach(function(n){
+    if (!n.loop) return;
+    var L = n.loop, x = n.x + n.w / 2, st = L.status && L.status !== 'unchanged' ? L.status : null;
+    var g = sv('g', {class:'loopg' + (st ? ' st-' + st : '')});
+    g.appendChild(sv('title', null, 'Loop: repeats until ' + L.until + '. ' + (L.limited ? 'Limit: ' + L.max + '.' : 'No step limit found.')));
+    g.appendChild(sv('path', {d:'M' + x + ',' + (n.y - 11) + ' A16,16 0 1 1 ' + x + ',' + (n.y + 11), class:'edge s-loop' + (st ? ' st-' + st : ''), 'marker-end':marker('loop', st)}));
+    var lines = n.loopLines, y0 = n.y - (lines.length - 1) * 7 + 3.5;
+    lines.forEach(function(t, i){
+      var last = i === lines.length - 1;
+      g.appendChild(sv('text', {x:x + 34, y:(y0 + i * 14).toFixed(1), class:'looplbl' + (last && !L.limited ? ' nolim' : '')}, t));
+    });
+    gL.appendChild(g);
+  });
+  G.nodes.forEach(function(n){
+    var ref = n.ref, T = TYPES[ref.type] || TYPES.code, w = n.w, h = n.h, target = opts.linkFor ? opts.linkFor(ref) : null;
+    var g = sv('g', {class:'node t-' + (TYPES[ref.type] ? ref.type : 'code') + (ref.status ? ' st-' + ref.status : '') + (target ? ' clickable' : ''), transform:'translate(' + (n.x - w / 2).toFixed(1) + ',' + (n.y - h / 2).toFixed(1) + ')'});
+    g.appendChild(sv('title', null, (T.label + ': ' + (ref.label || ref.id)) + (ref.summary ? '\n' + ref.summary : '') + (target ? '\n(click for details)' : '')));
+    var textTop = 0;
+    if (T.shape === 'pill') g.appendChild(sv('rect', {class:'shape', x:0, y:0, width:w, height:h, rx:h / 2}));
+    else if (T.shape === 'hex') g.appendChild(sv('polygon', {class:'shape', points:[[13,0],[w-13,0],[w,h/2],[w-13,h],[13,h],[0,h/2]].map(function(p){ return p.join(','); }).join(' ')}));
+    else if (T.shape === 'cyl') { var ry = 7; g.appendChild(sv('path', {class:'shape', d:'M0,' + ry + ' A' + w/2 + ',' + ry + ' 0 0 1 ' + w + ',' + ry + ' V' + (h - ry) + ' A' + w/2 + ',' + ry + ' 0 0 1 0,' + (h - ry) + ' Z'})); g.appendChild(sv('path', {class:'inner', d:'M0,' + ry + ' A' + w/2 + ',' + ry + ' 0 0 0 ' + w + ',' + ry})); textTop = 8; }
+    else { g.appendChild(sv('rect', {class:'shape', x:0, y:0, width:w, height:h, rx:8, 'stroke-dasharray':T.shape === 'dashed' ? '6 4' : null})); if (T.shape === 'double') g.appendChild(sv('rect', {class:'inner', x:4, y:4, width:w - 8, height:h - 8, rx:5})); }
+    var ty = textTop + 19;
+    g.appendChild(sv('text', {class:'cap', x:w / 2, y:ty, 'text-anchor':'middle'}, T.cap));
+    ty += 5;
+    ref._lines.forEach(function(line){ ty += 15; g.appendChild(sv('text', {class:'lbl', x:w / 2, y:ty, 'text-anchor':'middle'}, line)); });
+    if (ref._sub) g.appendChild(sv('text', {class:'sl', x:w / 2, y:ty + 14, 'text-anchor':'middle'}, ref._sub));
+    if (ref.status && ref.status !== 'unchanged') {
+      var bt = {added:'NEW', removed:'REMOVED', changed:'CHANGED'}[ref.status] || String(ref.status).toUpperCase(), bw = bt.length * 6.3 + 12;
+      g.appendChild(sv('g', {class:'badge ' + ref.status}, sv('rect', {x:w - bw - 8, y:-8, width:bw, height:15, rx:7.5}), sv('text', {x:w - bw / 2 - 8, y:3, 'text-anchor':'middle'}, bt)));
+    }
+    if (target) {
+      g.setAttribute('tabindex', '0'); g.setAttribute('role', 'link');
+      g.addEventListener('click', function(){ reveal(target); });
+      g.addEventListener('keydown', function(ev){ if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); reveal(target); } });
+    }
+    gN.appendChild(g);
+  });
+  svg.appendChild(gE); svg.appendChild(gN); svg.appendChild(gL);
+  var vw = Math.ceil(bx1 - bx0), vh = Math.ceil(by1 - by0);
+  svg.setAttribute('viewBox', Math.floor(bx0) + ' ' + Math.floor(by0) + ' ' + vw + ' ' + vh);
+  svg.setAttribute('width', vw); svg.setAttribute('height', vh);
+
+  // legend: only what this diagram uses
+  var usedT = [], usedS = [], usedSt = [];
+  nodesIn.forEach(function(n){ var t = TYPES[n.type] ? n.type : 'code'; if (usedT.indexOf(t) < 0) usedT.push(t); if (n.status && n.status !== 'unchanged' && usedSt.indexOf(n.status) < 0) usedSt.push(n.status); });
+  edgesIn.forEach(function(e){ var s = EDGE_STYLES[e.style] ? e.style : 'sync'; if (usedS.indexOf(s) < 0) usedS.push(s); });
+  var legend = el('div', {class:'legend'});
+  usedT.forEach(function(t){ legend.appendChild(el('span', {class:'lg t-' + t}, el('i'), TYPES[t].label)); });
+  usedS.forEach(function(s){
+    var ls = sv('svg', {viewBox:'0 0 30 10'}); ls.appendChild(sv('path', {d:'M1,5 L29,5', class:'edge s-' + s}));
+    var span = el('span', {class:'lg'}); span.appendChild(ls); span.appendChild(document.createTextNode(EDGE_STYLES[s])); legend.appendChild(span);
+  });
+  if (G.nodes.some(function(n){ return n.loop; }) || G.edges.some(function(e){ return e.back && (e.ref.style || 'sync') !== 'data'; })) {
+    var li = sv('svg', {viewBox:'0 0 30 10'}); li.appendChild(sv('path', {d:'M4,5 H26', class:'edge s-loop'}));
+    var lsp = el('span', {class:'lg'}); lsp.appendChild(li); lsp.appendChild(document.createTextNode('\u21BB Loop (repeats; red = no step limit)')); legend.appendChild(lsp);
+  }
+  usedSt.forEach(function(s){ legend.appendChild(el('span', {class:'lg'}, chip({added:'New', removed:'Removed', changed:'Changed'}[s] || s, s === 'added' ? 'good' : (s === 'removed' ? 'bad' : 'warn')))); });
+
+  var wrapEl = el('div', {class:'dia'});
+  var btn = el('button', {type:'button', text:'Actual size'});
+  btn.addEventListener('click', function(){ var a = wrapEl.classList.toggle('actual'); btn.textContent = a ? 'Fit to width' : 'Actual size'; });
+  var scroll = el('div', {class:'scroll'}); scroll.appendChild(svg);
+  var key = el('details', {class:'key', open:(window.innerWidth || 1000) > 700 ? '' : null}, el('summary', {text:'Key'}), legend);
+  add(wrapEl, [el('div', {class:'bar'}, el('span', {text:(opts.title || 'Diagram') + (opts.hint ? ' · ' + opts.hint : '')}), btn), scroll, key]);
+  return wrapEl;
+}
+
+/* ---------- page ---------- */
+var meta = DATA.meta || {}, systems = list(DATA.systems), app = document.getElementById('app'), toc = document.getElementById('toc');
+document.title = 'Agentic Architecture Report — ' + (meta.repo || 'repository');
+function sysId(s){ return 'sys-' + slug(s.id); }
+function compId(s, c){ return 'comp-' + slug(s.id) + '-' + slug(c.id); }
+function tocLink(href, text){ toc.appendChild(el('a', {href:'#' + href, text:text})); }
+function tocGroup(text){ toc.appendChild(el('div', {class:'grp', text:text})); }
+function section(id, kids){ var s = el('section', {class:'card', id:id}); add(s, kids); app.appendChild(s); return s; }
+function sevChip(sev){ return chip((sev || 'low') + ' severity', sev === 'high' ? 'bad' : (sev === 'medium' ? 'warn' : '')); }
+var SEV_ORDER = {high:0, medium:1, low:2};
+function ioList(items, dirWord){
+  items = list(items); if (!items.length) return el('p', {class:'sub', text:'None identified.'});
+  return el('ul', null, items.map(function(i){
+    if (typeof i === 'string') return el('li', null, inline(i));
+    var where = i.source || i.destination;
+    return el('li', null, el('b', null, inline(i.name || '')), i.description ? [': ', inline(i.description)] : null, where ? [' ', el('span', {class:'sub'}, '(' + dirWord + ' ', inline(where), ')')] : null);
+  }));
+}
+
+// header, with one switch between the short view and everything expanded
+(function(){
+  var top = document.getElementById('top'), bits = [];
+  if (meta.commit) bits.push(el('span', null, 'Commit ', el('code', {text:String(meta.commit).slice(0, 12)})));
+  if (meta.generated_at) bits.push(el('span', {text:meta.generated_at}));
+  if (meta.scope) bits.push(el('span', null, 'Scope: ', inline(meta.scope)));
+  var btn = el('button', {type:'button', text:'Show all details', 'aria-pressed':'false'});
+  btn.addEventListener('click', function(){
+    var full = btn.getAttribute('aria-pressed') !== 'true';
+    document.querySelectorAll('details.x').forEach(function(d){ d.open = full; });
+    btn.setAttribute('aria-pressed', String(full)); btn.textContent = full ? 'Show summary only' : 'Show all details';
+  });
+  add(top, el('div', {class:'row'}, el('div', null, el('h1', {text:'Agentic Architecture Report — ' + (meta.repo || 'repository')}), el('div', {class:'meta'}, bits)), el('div', {class:'actions'}, btn)));
+})();
+
+// summary
+(function(){
+  tocGroup('Report'); tocLink('overview', 'Summary');
+  var counts = {agent:0, tool:0, llm:0};
+  systems.forEach(function(s){ list(s.components).forEach(function(c){ if (c.type === 'agent' || c.type === 'subagent') counts.agent++; if (c.type === 'tool' || c.type === 'mcp') counts.tool++; if (c.type === 'llm') counts.llm++; }); });
+  var st = meta.stats || {}, g = DATA.global || {};
+  function stat(n, label){ return n == null ? null : el('div', {class:'stat'}, el('b', {text:String(n)}), el('span', {text:label})); }
+  section('overview', [
+    el('h2', {text:'Summary'}),
+    DATA.summary ? el('div', {class:'lede'}, rich(DATA.summary)) : null,
+    el('div', {class:'stats'}, stat(systems.length, 'AI systems'), stat(st.llm_call_sites != null ? st.llm_call_sites : counts.llm, 'LLM call sites'), stat(counts.agent, 'agents and subagents'), stat(counts.tool, 'tools and MCP servers')),
+    systems.length ? [
+      renderDiagram(g, {title:'All systems', hint:'click one to jump to it', linkFor:function(n){ return n.system && systems.some(function(s){ return s.id === n.system; }) ? 'sys-' + slug(n.system) : null; }}),
+      g.description ? el('p', {class:'sub', style:'margin-top:6px'}, inline(g.description)) : null,
+      el('div', {class:'tablewrap', style:'margin-top:14px'}, el('table', null,
+        el('thead', null, el('tr', null, ['System', 'Kind', 'Recommendation', 'Priority'].map(function(h){ return el('th', {text:h}); }))),
+        el('tbody', null, systems.map(function(s){
+          var p = s.proposal || {}, v = VERDICTS[p.verdict] || [p.verdict || '—', ''];
+          return el('tr', null,
+            el('td', null, el('a', {href:'#' + sysId(s), text:s.name || s.id}), s.one_liner ? el('div', {class:'sub'}, inline(s.one_liner)) : null),
+            el('td', {text:KINDS[s.kind] || s.kind || ''}),
+            el('td', null, chip(v[0], v[1]), p.title ? el('div', {class:'sub'}, inline(p.title)) : null),
+            el('td', {text:p.priority || ''}));
+        }))))
+    ] : null
+  ]);
+})();
+
+// one section per system: diagram, main issues, proposal; everything else behind +
+if (systems.length) tocGroup('Systems');
+systems.forEach(function(s, idx){
+  tocLink(sysId(s), (idx + 1) + '. ' + (s.name || s.id));
+  var comps = list(s.components), compIds = {}; comps.forEach(function(c){ compIds[c.id] = true; });
+  var loc = s.location || {}, p = s.proposal || {}, ev = s.evaluation || {}, v = VERDICTS[p.verdict] || [p.verdict || '', ''];
+  function sevRank(i){ return i.severity in SEV_ORDER ? SEV_ORDER[i.severity] : 2; }
+  var issues = list(ev.issues).slice().sort(function(a, b){ return sevRank(a) - sevRank(b); });
+  var hasProposalDiagram = p.diagram && list(p.diagram.nodes).length;
+
+  var howBody = [
+    s.purpose ? rich(s.purpose) : null,
+    el('div', {class:'two'}, el('div', {class:'box'}, el('h4', {text:'Inputs'}), ioList(s.inputs, 'from')), el('div', {class:'box'}, el('h4', {text:'Outputs'}), ioList(s.outputs, 'to'))),
+    el('dl', {class:'kv', style:'margin-top:12px'},
+      loc.service ? [el('dt', {text:'Lives in'}), el('dd', null, el('code', {text:loc.service}))] : null,
+      list(loc.entry_points).length ? [el('dt', {text:'Entry points'}), el('dd', null, evidence(loc.entry_points))] : null,
+      list(loc.files).length ? [el('dt', {text:'Main files'}), el('dd', null, list(loc.files).map(function(f, i){ return [i ? ', ' : '', el('code', {text:f})]; }))] : null,
+      list(s.models).length ? [el('dt', {text:'Models'}), el('dd', null, list(s.models).map(function(m, i){ return [i ? '; ' : '', el('b', {text:m.name || '?'}), m.used_for ? [' for ', inline(m.used_for)] : null, m.evidence ? [' ', el('code', {text:evRef(m.evidence)})] : null]; }))] : null),
+    list(s.notes).map(function(n, i){ return expander(sysId(s) + '-note-' + i, n.title || 'Note', n.summary, [confChip(n.confidence)], [rich(n.body || ''), evidence(n.evidence)]); })
+  ];
+  var extra = list(ev.strengths).length || list(ev.minor).length || p.validate;
+
+  section(sysId(s), [
+    el('div', {class:'syshead'},
+      el('div', null, el('div', {class:'sub', text:'System ' + (idx + 1) + ' of ' + systems.length + (loc.service ? ' · ' + loc.service : '')}), el('h2', {text:s.name || s.id}), s.one_liner ? el('div', {class:'sub'}, inline(s.one_liner)) : null),
+      el('div', {class:'chips'}, chip(KINDS[s.kind] || s.kind || 'system', 'accent'), v[0] ? chip(v[0], v[1]) : null, p.priority ? chip(p.priority) : null)),
+    renderDiagram(s.diagram, {title:'How it works today', hint:'tap a box for its explanation', linkFor:function(n){ var cid = n.component || n.id; return compIds[cid] ? compId(s, {id:cid}) : null; }}),
+
+    el('h3', {text:'Main issues'}),
+    issues.length ? issues.map(function(i, k){
+      var d = expander(sysId(s) + '-issue-' + k, i.title || 'Issue', null, null, [rich(i.detail || ''), evidence(i.evidence)]);
+      var st = d.querySelector('.st'); st.appendChild(document.createTextNode(' ')); st.appendChild(sevChip(i.severity));
+      d.classList.add('sev-' + (i.severity || 'low')); return d;
+    }) : el('p', {class:'sub', text:'No significant issues found.'}),
+
+    el('h3', {text:'Recommendation'}),
+    el('p', null, el('b', null, inline(p.title || v[0] || '')), p.effort ? el('span', {class:'sub'}, ' · effort ' + p.effort) : null),
+    p.summary ? rich(p.summary) : null,
+    hasProposalDiagram ? renderDiagram(p.diagram, {title:'Proposed', hint:'changes are marked'}) : null,
+    (list(p.pros).length || list(p.cons).length) ? el('div', {class:'two', style:'margin-top:10px'}, el('div', {class:'box pros'}, el('h4', {text:'Pros'}), bullets(p.pros)), el('div', {class:'box cons'}, el('h4', {text:'Cons'}), bullets(p.cons))) : null,
+
+    el('h3', {text:'Details'}),
+    expander(sysId(s) + '-components', 'Components (' + comps.length + ')', 'What each box in the diagram does, with source references', [],
+      comps.map(function(c){
+        var T = TYPES[c.type] || {label:c.type || 'component'};
+        return expander(compId(s, c), c.name || c.id, c.summary, [chip(T.chip || T.label), confChip(c.confidence)], [
+          rich(c.details || ''),
+          el('dl', {class:'kv'},
+            list(c.inputs).length ? [el('dt', {text:'Inputs'}), el('dd', null, bullets(c.inputs))] : null,
+            list(c.outputs).length ? [el('dt', {text:'Outputs'}), el('dd', null, bullets(c.outputs))] : null,
+            list(c.dependencies).length ? [el('dt', {text:'Depends on'}), el('dd', null, bullets(c.dependencies))] : null,
+            list(c.evidence).length ? [el('dt', {text:'Source'}), el('dd', null, evidence(c.evidence))] : null)
+        ]);
+      })),
+    expander(sysId(s) + '-how', 'How it works', 'Purpose, inputs and outputs, location, models' + (list(s.notes).length ? ', ' + list(s.notes).map(function(n){ return String(n.title || '').toLowerCase(); }).join(', ') : ''), [confChip(s.confidence)], howBody),
+    extra ? expander(sysId(s) + '-more', 'Strengths, minor issues, before adopting', null, [], [
+      list(ev.strengths).length ? [el('h4', {text:'What works well'}), bullets(ev.strengths)] : null,
+      list(ev.minor).length ? [el('h4', {text:'Minor issues', style:'margin-top:10px'}), bullets(ev.minor)] : null,
+      p.validate ? [el('h4', {text:'Before adopting the proposal', style:'margin-top:10px'}), el('p', null, inline(p.validate))] : null
+    ]) : null
+  ]);
+});
+
+// closing summary: the same short text Claude prints at the end of the run
+function joinPhrases(items){
+  items = items.map(function(t){ return String(t).replace(/[.;,\s]+$/, ''); });
+  if (items.length < 2) return items.join('');
+  return items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+}
+function renderWrapUp(wu){
+  var ORD = ['Biggest gap', 'Second', 'Third'], plain = [];
+  function para(label, body, extra){
+    plain.push(label + ': ' + body.replace(/`/g, ''));
+    return el('p', {class:'wu-p'}, el('b', {text:label + '. '}), inline(body), extra || null);
+  }
+  var parts = [];
+  if (wu.found) parts.push(para('What it found', wu.found));
+  list(wu.top).forEach(function(t, i){
+    var label = (t.label || ORD[i] || 'Also') + (t.severity ? ' (' + t.severity + ')' : '');
+    var sys = t.system && systems.some(function(s){ return s.id === t.system; }) ? t.system : null;
+    var p = para(label, t.text || '', sys ? [' ', el('a', {href:'#sys-' + slug(sys), class:'sub', text:'See the system \u2192'})] : null);
+    p.classList.add('wu-sev-' + (t.severity || 'low'));
+    parts.push(p);
+  });
+  if (list(wu.also).length) parts.push(para('Also flagged', list(wu.also).map(function(t){ t = String(t).trim(); return /[.!?]$/.test(t) ? t : t + '.'; }).join(' ')));
+  if (list(wu.not_verified).length) { var nv = joinPhrases(list(wu.not_verified)); parts.push(para('Not verified', nv.charAt(0).toUpperCase() + nv.slice(1) + '.')); }
+  var btn = el('button', {type:'button', text:'Copy summary'});
+  btn.addEventListener('click', function(){
+    var text = plain.join('\n\n');
+    function done(ok){ btn.textContent = ok ? 'Copied' : 'Select the text to copy'; setTimeout(function(){ btn.textContent = 'Copy summary'; }, 1800); }
+    function fallback(){
+      var ta = el('textarea', {style:'position:fixed;opacity:0'}); ta.value = text; document.body.appendChild(ta); ta.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); done(ok);
+    }
+    try { navigator.clipboard.writeText(text).then(function(){ done(true); }, fallback); } catch (e) { fallback(); }
+  });
+  tocLink('in-short', 'In short');
+  section('in-short', [el('div', {class:'syshead'}, el('h2', {text:'In short'}), btn), parts]);
+}
+
+// across systems, open questions, limits
+(function(){
+  var wu = DATA.wrap_up || null, cc = list(DATA.cross_cutting), oq = list(DATA.open_questions);
+  // "Not verified" lives in the closing summary; older reports keep their limits list here
+  var lim = (wu && list(wu.not_verified).length) ? [] : list(meta.limitations);
+  if (cc.length || oq.length || lim.length || wu) tocGroup('Wrap-up');
+  if (cc.length) {
+    tocLink('cross', 'Across systems');
+    section('cross', [el('h2', {text:'Across systems'}), cc.map(function(c, k){
+      var names = list(c.systems).map(function(id){ var s = systems.filter(function(x){ return x.id === id; })[0]; return s ? (s.name || s.id) : id; });
+      return expander('cross-' + k, c.title || 'Recommendation', names.length ? 'Affects: ' + names.join(', ') : null, [c.priority ? chip(c.priority) : null], [rich(c.detail || ''), evidence(c.evidence)]);
+    })]);
+  }
+  if (oq.length || lim.length) {
+    tocLink('open', 'Open questions');
+    section('open', [el('h2', {text:lim.length ? 'Open questions and limits' : 'Open questions'}),
+      oq.length ? el('ul', null, oq.map(function(q){ return el('li', null, inline(typeof q === 'string' ? q : (q.question || '')), (q && q.evidence) ? [' ', el('code', {text:evRef(q.evidence)})] : null); })) : null,
+      lim.length ? [el('h3', {text:'Limits of this audit'}), bullets(lim)] : null,
+      el('p', {class:'note'}, chip('verified', 'good'), ' read in the code · ', chip('inferred', 'warn'), ' deduced from names or config · ', chip('unknown'), ' not determinable from the code')]);
+  }
+  if (wu) renderWrapUp(wu);
+  add(document.getElementById('foot'), 'Static analysis of the repository; line references match the commit above. Self-contained file, no network requests.');
+})();
+
+window.addEventListener('beforeprint', function(){ document.querySelectorAll('details.x, details.key').forEach(function(d){ d.open = true; }); });
+if (location.hash) setTimeout(function(){ reveal(location.hash.slice(1)); }, 50);
+})();
+</script>
+</body>
+</html>

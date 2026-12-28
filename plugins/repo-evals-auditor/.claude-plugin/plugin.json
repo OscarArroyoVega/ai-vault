@@ -1,0 +1,6 @@
+{
+  "name": "repo-evals-auditor",
+  "version": "0.5.0",
+  "author": { "name": "Oscar" },
+  "description": "Maps a repository, finds where tests, evals, datasets and feedback loops are missing, and guides you through fixing them on a local page. Then you review recorded AI answers and turn them into an eval. Nothing changes before you approve the plan."
+}

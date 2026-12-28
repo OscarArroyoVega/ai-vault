@@ -1,0 +1,1241 @@
+{
+ "meta": {
+  "repo": "acme-shop",
+  "commit": "4f2a9c1",
+  "generated_at": "2026-01-15",
+  "method": "Static analysis (code was read, not run)",
+  "scope": "Whole repository, tests excluded",
+  "stats": {
+   "llm_call_sites": 5,
+   "files_with_signals": 5
+  }
+ },
+ "summary": "Three AI systems: a support agent that reads orders and issues refunds, a nightly article summariser, and a docs chat assistant.\n\nFix first: the support agent can refund any amount with no check, and its tool loop has no step limit. The summariser can drop to one call per article.",
+ "global": {
+  "description": "The support agent and summariser live under `services/`, the docs assistant in the Next.js app. They share no code.",
+  "nodes": [
+   {
+    "id": "g-ticket",
+    "label": "Support ticket API",
+    "type": "entry",
+    "sublabel": "POST /tickets/{id}/reply"
+   },
+   {
+    "id": "g-cron",
+    "label": "Nightly job",
+    "type": "entry"
+   },
+   {
+    "id": "g-browser",
+    "label": "Web app user",
+    "type": "human"
+   },
+   {
+    "id": "g-support",
+    "label": "Support agent",
+    "type": "system",
+    "system": "support-agent",
+    "sublabel": "services/support"
+   },
+   {
+    "id": "g-ingest",
+    "label": "Article summariser",
+    "type": "system",
+    "system": "article-summariser",
+    "sublabel": "services/ingest"
+   },
+   {
+    "id": "g-docs",
+    "label": "Docs assistant",
+    "type": "system",
+    "system": "docs-assistant",
+    "sublabel": "apps/web"
+   },
+   {
+    "id": "g-anthropic",
+    "label": "Anthropic API",
+    "type": "api"
+   },
+   {
+    "id": "g-openai",
+    "label": "OpenAI API",
+    "type": "api"
+   },
+   {
+    "id": "g-pg",
+    "label": "Postgres",
+    "type": "datastore",
+    "sublabel": "orders, ticket_messages"
+   },
+   {
+    "id": "g-stripe",
+    "label": "Stripe refunds",
+    "type": "api"
+   },
+   {
+    "id": "g-mcp",
+    "label": "Docs MCP server",
+    "type": "mcp",
+    "sublabel": "DOCS_MCP_URL"
+   }
+  ],
+  "edges": [
+   {
+    "from": "g-ticket",
+    "to": "g-support",
+    "label": "ticket text"
+   },
+   {
+    "from": "g-cron",
+    "to": "g-ingest",
+    "label": "new articles",
+    "style": "async"
+   },
+   {
+    "from": "g-browser",
+    "to": "g-docs",
+    "label": "chat messages"
+   },
+   {
+    "from": "g-support",
+    "to": "g-anthropic"
+   },
+   {
+    "from": "g-support",
+    "to": "g-pg",
+    "label": "history, orders",
+    "style": "data",
+    "dir": "both"
+   },
+   {
+    "from": "g-support",
+    "to": "g-stripe",
+    "label": "refund"
+   },
+   {
+    "from": "g-ingest",
+    "to": "g-openai"
+   },
+   {
+    "from": "g-docs",
+    "to": "g-openai"
+   },
+   {
+    "from": "g-docs",
+    "to": "g-mcp",
+    "label": "tools"
+   }
+  ]
+ },
+ "systems": [
+  {
+   "id": "support-agent",
+   "name": "Support agent",
+   "kind": "agent",
+   "confidence": "verified",
+   "one_liner": "Answers support tickets; can look up orders and issue refunds on its own.",
+   "purpose": "Classifies the ticket, then runs a tool loop in which the model decides which tools to call and when to stop. It is a true agent: the model, not the code, picks each step.",
+   "inputs": [
+    {
+     "name": "Ticket text",
+     "description": "The customer's message",
+     "source": "`POST /tickets/{id}/reply`"
+    },
+    {
+     "name": "Ticket history",
+     "description": "Earlier messages on the ticket",
+     "source": "`ticket_messages`"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "Reply",
+     "description": "Answer for the customer",
+     "destination": "HTTP response"
+    },
+    {
+     "name": "Transcript",
+     "description": "All messages, tool results included",
+     "destination": "`ticket_messages`"
+    },
+    {
+     "name": "Refund",
+     "description": "Money returned to the customer",
+     "destination": "Stripe"
+    }
+   ],
+   "location": {
+    "service": "services/support",
+    "entry_points": [
+     {
+      "file": "services/support/api.py",
+      "lines": "8-11",
+      "symbol": "reply"
+     }
+    ],
+    "files": [
+     "services/support/agent.py",
+     "services/support/tools.py",
+     "services/support/prompts/support_system.md"
+    ]
+   },
+   "models": [
+    {
+     "name": "claude-sonnet-4-5",
+     "provider": "Anthropic",
+     "used_for": "both the triage call and the agent loop",
+     "evidence": {
+      "file": "services/support/agent.py",
+      "lines": "9"
+     }
+    }
+   ],
+   "diagram": {
+    "nodes": [
+     {
+      "id": "entry",
+      "label": "POST /tickets/{id}/reply",
+      "type": "entry"
+     },
+     {
+      "id": "triage",
+      "label": "Triage call",
+      "type": "llm",
+      "sublabel": "claude-sonnet-4-5"
+     },
+     {
+      "id": "history",
+      "label": "Ticket history",
+      "type": "memory",
+      "sublabel": "ticket_messages"
+     },
+     {
+      "id": "loop",
+      "label": "Support agent loop",
+      "type": "agent",
+      "sublabel": "claude-sonnet-4-5",
+      "loop": {
+       "until": "no more tool calls",
+       "max": "none"
+      }
+     },
+     {
+      "id": "lookup_order",
+      "label": "lookup_order",
+      "type": "tool"
+     },
+     {
+      "id": "issue_refund",
+      "label": "issue_refund",
+      "type": "tool"
+     },
+     {
+      "id": "search_help",
+      "label": "search_help_center",
+      "type": "tool"
+     },
+     {
+      "id": "pg",
+      "label": "Postgres orders",
+      "type": "datastore",
+      "component": "lookup_order"
+     },
+     {
+      "id": "stripe",
+      "label": "Stripe",
+      "type": "api",
+      "component": "issue_refund"
+     },
+     {
+      "id": "help",
+      "label": "Help centre API",
+      "type": "api",
+      "component": "search_help"
+     },
+     {
+      "id": "out",
+      "label": "Reply to customer",
+      "type": "output"
+     }
+    ],
+    "edges": [
+     {
+      "from": "entry",
+      "to": "triage",
+      "label": "ticket text"
+     },
+     {
+      "from": "triage",
+      "to": "loop",
+      "label": "category"
+     },
+     {
+      "from": "history",
+      "to": "loop",
+      "label": "load, save",
+      "style": "data",
+      "dir": "both"
+     },
+     {
+      "from": "loop",
+      "to": "lookup_order",
+      "label": "tool call",
+      "dir": "both"
+     },
+     {
+      "from": "loop",
+      "to": "issue_refund",
+      "label": "tool call",
+      "dir": "both"
+     },
+     {
+      "from": "loop",
+      "to": "search_help",
+      "label": "tool call",
+      "dir": "both"
+     },
+     {
+      "from": "lookup_order",
+      "to": "pg",
+      "style": "data"
+     },
+     {
+      "from": "issue_refund",
+      "to": "stripe"
+     },
+     {
+      "from": "search_help",
+      "to": "help"
+     },
+     {
+      "from": "loop",
+      "to": "out",
+      "label": "final answer"
+     }
+    ]
+   },
+   "notes": [
+    {
+     "title": "State and memory",
+     "summary": "The whole ticket history is replayed on every call.",
+     "confidence": "verified",
+     "body": "History is loaded without a limit and saved again in full after each reply, so rows duplicate and the context keeps growing.",
+     "evidence": [
+      {
+       "file": "services/support/agent.py",
+       "lines": "48-56"
+      }
+     ]
+    },
+    {
+     "title": "Error handling",
+     "summary": "No retries, timeouts or step limit.",
+     "confidence": "verified",
+     "body": "`tenacity` is a dependency but unused here. A failing tool call returns a 500 to the caller.",
+     "evidence": [
+      {
+       "file": "services/support/agent.py",
+       "lines": "26-35"
+      }
+     ]
+    },
+    {
+     "title": "Security boundary",
+     "summary": "Customer text reaches a model that can move money.",
+     "confidence": "verified",
+     "body": "Ticket text goes straight into the conversation, and the same loop can call `issue_refund` for any order and amount.",
+     "evidence": [
+      {
+       "file": "services/support/tools.py",
+       "lines": "17-19"
+      }
+     ]
+    }
+   ],
+   "components": [
+    {
+     "id": "triage",
+     "name": "Triage call",
+     "type": "llm",
+     "confidence": "verified",
+     "summary": "Classifies the ticket as billing, shipping or other.",
+     "details": "Separate call with a one-line prompt. The answer is not checked against the three labels and is only appended to the agent's system prompt.",
+     "inputs": [
+      "ticket text"
+     ],
+     "outputs": [
+      "category string"
+     ],
+     "dependencies": [
+      "Anthropic API"
+     ],
+     "evidence": [
+      {
+       "file": "services/support/agent.py",
+       "lines": "12-19"
+      }
+     ]
+    },
+    {
+     "id": "history",
+     "name": "Ticket history",
+     "type": "memory",
+     "confidence": "verified",
+     "summary": "Conversation memory in Postgres, replayed in full.",
+     "details": "`load_history` reads every row for the ticket; `save_history` inserts the whole list again.",
+     "evidence": [
+      {
+       "file": "services/support/agent.py",
+       "lines": "48-56"
+      }
+     ]
+    },
+    {
+     "id": "loop",
+     "name": "Support agent loop",
+     "type": "agent",
+     "confidence": "verified",
+     "summary": "Hand-written tool loop; the model picks tools until it stops.",
+     "details": "`while True` around `messages.create` with three tools; ends when `stop_reason` is not `tool_use`. Tool calls in a turn run one after another. System prompt: `prompts/support_system.md` plus the triage label.",
+     "inputs": [
+      "system prompt + category",
+      "history + new ticket text",
+      "tool results"
+     ],
+     "outputs": [
+      "final answer text"
+     ],
+     "dependencies": [
+      "Anthropic API",
+      "the three tools"
+     ],
+     "evidence": [
+      {
+       "file": "services/support/agent.py",
+       "lines": "22-45"
+      },
+      {
+       "file": "services/support/prompts/support_system.md",
+       "lines": "1-2",
+       "note": "system prompt"
+      }
+     ]
+    },
+    {
+     "id": "lookup_order",
+     "name": "lookup_order",
+     "type": "tool",
+     "confidence": "verified",
+     "summary": "Reads one order from Postgres.",
+     "details": "Returns id, status and total, or an error if not found. Read-only.",
+     "inputs": [
+      "order_id"
+     ],
+     "outputs": [
+      "order record"
+     ],
+     "dependencies": [
+      "Postgres `orders`"
+     ],
+     "evidence": [
+      {
+       "file": "services/support/tools.py",
+       "lines": "14-16"
+      }
+     ]
+    },
+    {
+     "id": "issue_refund",
+     "name": "issue_refund",
+     "type": "tool",
+     "confidence": "verified",
+     "summary": "Creates a Stripe refund. Irreversible.",
+     "details": "Uses the order id and amount chosen by the model. No ownership check, amount cap, idempotency key or approval.",
+     "inputs": [
+      "order_id",
+      "amount"
+     ],
+     "outputs": [
+      "Stripe response JSON"
+     ],
+     "dependencies": [
+      "Stripe API"
+     ],
+     "evidence": [
+      {
+       "file": "services/support/tools.py",
+       "lines": "17-19"
+      }
+     ]
+    },
+    {
+     "id": "search_help",
+     "name": "search_help_center",
+     "type": "tool",
+     "confidence": "verified",
+     "summary": "Searches help articles over HTTP.",
+     "details": "Returns the raw search JSON straight into the context.",
+     "inputs": [
+      "query"
+     ],
+     "outputs": [
+      "search results JSON"
+     ],
+     "dependencies": [
+      "Help centre API"
+     ],
+     "evidence": [
+      {
+       "file": "services/support/tools.py",
+       "lines": "20-22"
+      }
+     ]
+    }
+   ],
+   "evaluation": {
+    "strengths": [
+     "An agent fits: the tools needed depend on the ticket.",
+     "Three narrow, clearly named tools."
+    ],
+    "issues": [
+     {
+      "title": "Refunds with no guardrail",
+      "category": "Security and tool design",
+      "severity": "high",
+      "detail": "Ticket text can steer the model into refunding any order for any amount.",
+      "evidence": [
+       {
+        "file": "services/support/tools.py",
+        "lines": "17-19"
+       }
+      ]
+     },
+     {
+      "title": "Unbounded loop",
+      "category": "Reliability",
+      "severity": "high",
+      "detail": "`while True` with no step limit or timeout: a model that keeps calling tools never returns.",
+      "evidence": [
+       {
+        "file": "services/support/agent.py",
+        "lines": "26"
+       }
+      ]
+     },
+     {
+      "title": "Triage call adds little",
+      "category": "Redundant LLM calls",
+      "severity": "medium",
+      "detail": "Its label is only pasted into the prompt of a model that reads the same ticket anyway.",
+      "evidence": [
+       {
+        "file": "services/support/agent.py",
+        "lines": "23"
+       },
+       {
+        "file": "services/support/agent.py",
+        "lines": "30"
+       }
+      ]
+     }
+    ],
+    "minor": [
+     "History is re-inserted on every reply, so tokens grow quadratically with ticket length."
+    ]
+   },
+   "proposal": {
+    "verdict": "restructure",
+    "title": "Same agent, one call fewer, refunds gated",
+    "summary": "Keep one agent. Drop the triage call, cap the loop at 8 steps, and put a code-level policy check plus human approval between the model and Stripe.",
+    "priority": "P1",
+    "effort": "M",
+    "diagram": {
+     "nodes": [
+      {
+       "id": "entry",
+       "label": "POST /tickets/{id}/reply",
+       "type": "entry"
+      },
+      {
+       "id": "triage",
+       "label": "Triage call",
+       "type": "llm",
+       "status": "removed"
+      },
+      {
+       "id": "history",
+       "label": "Ticket history (last N + summary)",
+       "type": "memory",
+       "status": "changed"
+      },
+      {
+       "id": "loop",
+       "label": "Support agent loop",
+       "type": "agent",
+       "status": "changed",
+       "loop": {
+        "until": "no more tool calls",
+        "max": "8 steps"
+       }
+      },
+      {
+       "id": "lookup_order",
+       "label": "lookup_order",
+       "type": "tool"
+      },
+      {
+       "id": "search_help",
+       "label": "search_help_center",
+       "type": "tool"
+      },
+      {
+       "id": "request_refund",
+       "label": "request_refund",
+       "type": "tool",
+       "status": "changed"
+      },
+      {
+       "id": "policy",
+       "label": "Refund policy check",
+       "type": "guardrail",
+       "status": "added"
+      },
+      {
+       "id": "approve",
+       "label": "Support lead approval",
+       "type": "human",
+       "status": "added"
+      },
+      {
+       "id": "stripe",
+       "label": "Stripe",
+       "type": "api"
+      },
+      {
+       "id": "out",
+       "label": "Reply to customer",
+       "type": "output"
+      }
+     ],
+     "edges": [
+      {
+       "from": "entry",
+       "to": "loop",
+       "label": "ticket text"
+      },
+      {
+       "from": "entry",
+       "to": "triage",
+       "status": "removed"
+      },
+      {
+       "from": "history",
+       "to": "loop",
+       "style": "data",
+       "dir": "both"
+      },
+      {
+       "from": "loop",
+       "to": "lookup_order",
+       "dir": "both"
+      },
+      {
+       "from": "loop",
+       "to": "search_help",
+       "dir": "both"
+      },
+      {
+       "from": "loop",
+       "to": "request_refund",
+       "dir": "both"
+      },
+      {
+       "from": "request_refund",
+       "to": "policy",
+       "status": "added"
+      },
+      {
+       "from": "policy",
+       "to": "stripe",
+       "label": "small, owned order",
+       "style": "conditional",
+       "status": "added"
+      },
+      {
+       "from": "policy",
+       "to": "approve",
+       "label": "otherwise",
+       "style": "conditional",
+       "status": "added"
+      },
+      {
+       "from": "approve",
+       "to": "stripe",
+       "style": "async",
+       "status": "added"
+      },
+      {
+       "from": "loop",
+       "to": "out",
+       "label": "final answer"
+      }
+     ]
+    },
+    "pros": [
+     "One model call fewer per ticket",
+     "Ticket text alone can no longer trigger a refund",
+     "Bounded cost and latency"
+    ],
+    "cons": [
+     "Large refunds wait for a person",
+     "A step cap can cut off rare long investigations",
+     "Summarised history can lose details"
+    ],
+    "validate": "Replay past tickets with and without the triage hint before deleting it."
+   }
+  },
+  {
+   "id": "article-summariser",
+   "name": "Article summariser",
+   "kind": "workflow",
+   "confidence": "verified",
+   "one_liner": "Nightly job that writes a summary and tags for each new article.",
+   "purpose": "For each article, two independent model calls run one after the other: a three-sentence summary, then up to five tags. Code fixes the order; it is a workflow, not an agent.",
+   "inputs": [
+    {
+     "name": "Articles",
+     "description": "List of `{id, body}`",
+     "source": "caller of `process`"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "Summary and tags",
+     "description": "Saved per article",
+     "destination": "`store.save`"
+    }
+   ],
+   "location": {
+    "service": "services/ingest",
+    "entry_points": [
+     {
+      "file": "services/ingest/summarize.py",
+      "lines": "26-30",
+      "symbol": "process"
+     }
+    ],
+    "files": [
+     "services/ingest/summarize.py"
+    ]
+   },
+   "models": [
+    {
+     "name": "gpt-4o",
+     "provider": "OpenAI",
+     "used_for": "summary and tags",
+     "evidence": {
+      "file": "services/ingest/summarize.py",
+      "lines": "11"
+     }
+    }
+   ],
+   "diagram": {
+    "nodes": [
+     {
+      "id": "job",
+      "label": "process(articles)",
+      "type": "entry"
+     },
+     {
+      "id": "summarize",
+      "label": "Summarise",
+      "type": "llm",
+      "sublabel": "gpt-4o"
+     },
+     {
+      "id": "extract_tags",
+      "label": "Extract tags",
+      "type": "llm",
+      "sublabel": "gpt-4o"
+     },
+     {
+      "id": "parse",
+      "label": "Regex + json.loads",
+      "type": "code"
+     },
+     {
+      "id": "store",
+      "label": "Article store",
+      "type": "datastore"
+     }
+    ],
+    "edges": [
+     {
+      "from": "job",
+      "to": "summarize",
+      "label": "1. article body"
+     },
+     {
+      "from": "job",
+      "to": "extract_tags",
+      "label": "2. article body"
+     },
+     {
+      "from": "extract_tags",
+      "to": "parse"
+     },
+     {
+      "from": "summarize",
+      "to": "store",
+      "label": "summary",
+      "style": "data"
+     },
+     {
+      "from": "parse",
+      "to": "store",
+      "label": "tags",
+      "style": "data"
+     }
+    ]
+   },
+   "components": [
+    {
+     "id": "summarize",
+     "name": "Summarise",
+     "type": "llm",
+     "confidence": "verified",
+     "summary": "Three-sentence summary of the article.",
+     "details": "One-line system prompt; the article body is the user message.",
+     "evidence": [
+      {
+       "file": "services/ingest/summarize.py",
+       "lines": "9-14"
+      }
+     ]
+    },
+    {
+     "id": "extract_tags",
+     "name": "Extract tags",
+     "type": "llm",
+     "confidence": "verified",
+     "summary": "Asks for a JSON list of up to five tags.",
+     "details": "Asks for JSON in plain words; no structured-output mode.",
+     "evidence": [
+      {
+       "file": "services/ingest/summarize.py",
+       "lines": "17-21"
+      }
+     ]
+    },
+    {
+     "id": "parse",
+     "name": "Tag parser",
+     "type": "code",
+     "confidence": "verified",
+     "summary": "Regex for `[...]`, then `json.loads`.",
+     "details": "Returns an empty list when nothing matches; invalid JSON raises and stops the whole batch.",
+     "evidence": [
+      {
+       "file": "services/ingest/summarize.py",
+       "lines": "22-23"
+      }
+     ]
+    },
+    {
+     "id": "store",
+     "name": "Article store",
+     "type": "datastore",
+     "confidence": "unknown",
+     "summary": "Injected dependency; implementation not in this repo.",
+     "details": "Only the call `store.save(id, summary=..., tags=...)` is visible.",
+     "evidence": [
+      {
+       "file": "services/ingest/summarize.py",
+       "lines": "30"
+      }
+     ]
+    }
+   ],
+   "evaluation": {
+    "strengths": [
+     "A fixed workflow is the right shape here."
+    ],
+    "issues": [
+     {
+      "title": "Same article sent twice",
+      "category": "Redundant LLM calls",
+      "severity": "medium",
+      "detail": "Summary and tags are independent outputs of the same input, so one call can produce both.",
+      "evidence": [
+       {
+        "file": "services/ingest/summarize.py",
+        "lines": "28-29"
+       }
+      ]
+     },
+     {
+      "title": "Fragile parsing",
+      "category": "Reliability",
+      "severity": "medium",
+      "detail": "One malformed reply stops the whole nightly run.",
+      "evidence": [
+       {
+        "file": "services/ingest/summarize.py",
+        "lines": "22-23"
+       }
+      ]
+     },
+     {
+      "title": "Articles processed one at a time",
+      "category": "Latency and cost",
+      "severity": "low",
+      "detail": "The job is offline and articles are independent, so they can run in parallel or as a batch.",
+      "evidence": [
+       {
+        "file": "services/ingest/summarize.py",
+        "lines": "27"
+       }
+      ]
+     }
+    ]
+   },
+   "proposal": {
+    "verdict": "simplify",
+    "title": "One structured call per article, with a retry",
+    "summary": "Ask for `{summary, tags}` in one schema-constrained call, retry once if the check fails, and run articles in parallel or through the batch interface.",
+    "priority": "P2",
+    "effort": "S",
+    "diagram": {
+     "nodes": [
+      {
+       "id": "job",
+       "label": "process(articles)",
+       "type": "entry"
+      },
+      {
+       "id": "one",
+       "label": "Summarise + tag (JSON schema)",
+       "type": "llm",
+       "sublabel": "gpt-4o",
+       "status": "added"
+      },
+      {
+       "id": "check",
+       "label": "Schema check",
+       "type": "guardrail",
+       "status": "added"
+      },
+      {
+       "id": "summarize",
+       "label": "Summarise",
+       "type": "llm",
+       "status": "removed"
+      },
+      {
+       "id": "extract_tags",
+       "label": "Extract tags",
+       "type": "llm",
+       "status": "removed"
+      },
+      {
+       "id": "parse",
+       "label": "Regex + json.loads",
+       "type": "code",
+       "status": "removed"
+      },
+      {
+       "id": "store",
+       "label": "Article store",
+       "type": "datastore"
+      }
+     ],
+     "edges": [
+      {
+       "from": "job",
+       "to": "one",
+       "label": "all articles",
+       "style": "parallel",
+       "status": "added"
+      },
+      {
+       "from": "one",
+       "to": "check",
+       "status": "added"
+      },
+      {
+       "from": "check",
+       "to": "store",
+       "label": "valid",
+       "style": "data",
+       "status": "added"
+      },
+      {
+       "from": "check",
+       "to": "one",
+       "label": "invalid: retry once",
+       "style": "conditional",
+       "status": "added"
+      },
+      {
+       "from": "job",
+       "to": "summarize",
+       "status": "removed"
+      },
+      {
+       "from": "job",
+       "to": "extract_tags",
+       "status": "removed"
+      },
+      {
+       "from": "extract_tags",
+       "to": "parse",
+       "status": "removed"
+      }
+     ]
+    },
+    "pros": [
+     "About half the input tokens",
+     "No parsing failures stopping the run",
+     "Shorter nightly run"
+    ],
+    "cons": [
+     "One prompt now does two jobs",
+     "Batch results arrive later and need collecting"
+    ]
+   }
+  },
+  {
+   "id": "docs-assistant",
+   "name": "Docs assistant",
+   "kind": "agent",
+   "confidence": "inferred",
+   "one_liner": "Streaming chat in the web app that answers from the product docs.",
+   "purpose": "A small tool-using chat on the Vercel AI SDK. The model can call the docs MCP server's tools and a weather tool, for up to five steps.",
+   "inputs": [
+    {
+     "name": "Messages",
+     "description": "Chat history from the browser",
+     "source": "caller of `chat`"
+    }
+   ],
+   "outputs": [
+    {
+     "name": "Answer",
+     "description": "Streamed text",
+     "destination": "caller of `chat`"
+    }
+   ],
+   "location": {
+    "service": "apps/web",
+    "entry_points": [
+     {
+      "file": "apps/web/src/lib/assistant.ts",
+      "lines": "7",
+      "symbol": "chat"
+     }
+    ],
+    "files": [
+     "apps/web/src/lib/assistant.ts"
+    ]
+   },
+   "models": [
+    {
+     "name": "gpt-4o-mini",
+     "provider": "OpenAI",
+     "used_for": "chat",
+     "evidence": {
+      "file": "apps/web/src/lib/assistant.ts",
+      "lines": "11"
+     }
+    }
+   ],
+   "diagram": {
+    "nodes": [
+     {
+      "id": "user",
+      "label": "Web app user",
+      "type": "human"
+     },
+     {
+      "id": "chat",
+      "label": "Docs chat",
+      "type": "agent",
+      "sublabel": "gpt-4o-mini",
+      "loop": {
+       "until": "no more tool calls",
+       "max": "5 steps"
+      }
+     },
+     {
+      "id": "docs_mcp",
+      "label": "Docs MCP server",
+      "type": "mcp"
+     },
+     {
+      "id": "weather",
+      "label": "getWeather",
+      "type": "tool"
+     }
+    ],
+    "edges": [
+     {
+      "from": "user",
+      "to": "chat",
+      "label": "messages",
+      "dir": "both"
+     },
+     {
+      "from": "chat",
+      "to": "docs_mcp",
+      "label": "docs tools",
+      "dir": "both"
+     },
+     {
+      "from": "chat",
+      "to": "weather",
+      "dir": "both"
+     }
+    ]
+   },
+   "components": [
+    {
+     "id": "chat",
+     "name": "Docs chat",
+     "type": "agent",
+     "confidence": "verified",
+     "summary": "`streamText` with tools, capped at 5 steps.",
+     "details": "One-line system prompt; `maxSteps: 5` bounds the loop.",
+     "evidence": [
+      {
+       "file": "apps/web/src/lib/assistant.ts",
+       "lines": "10-22"
+      }
+     ]
+    },
+    {
+     "id": "docs_mcp",
+     "name": "Docs MCP server",
+     "type": "mcp",
+     "confidence": "inferred",
+     "summary": "External MCP server; its tools are not visible here.",
+     "details": "A new client is created and the tool list fetched on every request; it is never closed.",
+     "evidence": [
+      {
+       "file": "apps/web/src/lib/assistant.ts",
+       "lines": "8-9"
+      }
+     ]
+    },
+    {
+     "id": "weather",
+     "name": "getWeather",
+     "type": "tool",
+     "confidence": "verified",
+     "summary": "Weather for a city; unrelated to docs.",
+     "details": "Looks like leftover example code.",
+     "evidence": [
+      {
+       "file": "apps/web/src/lib/assistant.ts",
+       "lines": "16-20"
+      }
+     ]
+    }
+   ],
+   "evaluation": {
+    "strengths": [
+     "Bounded loop, small model, streaming: a good fit."
+    ],
+    "issues": [
+     {
+      "title": "API key committed in source",
+      "category": "Security",
+      "severity": "high",
+      "detail": "A provider key is hardcoded at the top of the file (value not shown). Rotate it and read it from the environment.",
+      "evidence": [
+       {
+        "file": "apps/web/src/lib/assistant.ts",
+        "lines": "5"
+       }
+      ]
+     },
+     {
+      "title": "MCP client rebuilt per request",
+      "category": "Latency and reliability",
+      "severity": "low",
+      "detail": "Adds a connection and a tool-list round trip to every message.",
+      "evidence": [
+       {
+        "file": "apps/web/src/lib/assistant.ts",
+        "lines": "8-9"
+       }
+      ]
+     }
+    ]
+   },
+   "proposal": {
+    "verdict": "keep",
+    "title": "Keep the design",
+    "summary": "Already the simplest design that works. Fix the committed key, reuse the MCP client and drop the weather tool; none of these change its shape.",
+    "priority": "P1"
+   }
+  }
+ ],
+ "cross_cutting": [
+  {
+   "title": "No tracing or evals anywhere",
+   "priority": "P1",
+   "systems": [
+    "support-agent",
+    "article-summariser",
+    "docs-assistant"
+   ],
+   "detail": "No tracing or eval library is used. Add request tracing and a few replayable cases first, so the changes above can be checked."
+  },
+  {
+   "title": "No retries on model calls",
+   "priority": "P2",
+   "systems": [
+    "support-agent",
+    "article-summariser"
+   ],
+   "detail": "`tenacity` is declared but unused. Add backoff on rate-limit and transient errors."
+  }
+ ],
+ "open_questions": [
+  "Which tools does the docs MCP server expose, and do any of them write?",
+  {
+   "question": "What is behind `store` in the summariser?",
+   "evidence": {
+    "file": "services/ingest/summarize.py",
+    "lines": "26"
+   }
+  }
+ ],
+ "wrap_up": {
+  "found": "Three systems use an LLM. A support agent answers tickets in a tool loop that can look up orders and issue refunds. A nightly job tags and summarises each article with two calls. A docs chat in the web app calls MCP tools for up to five steps. The report recommends restructuring the first, simplifying the second, keeping the third.",
+  "top": [
+   {
+    "severity": "high",
+    "system": "support-agent",
+    "text": "`issue_refund` sends whatever order and amount the model chooses straight to Stripe, and the customer's text reaches that same model. Nothing checks that the order belongs to the customer or caps the amount. The report proposes a policy check in code, with human approval above a limit."
+   },
+   {
+    "severity": "high",
+    "system": "support-agent",
+    "text": "The tool loop is `while True` with no step limit or timeout, so a model that keeps calling tools never returns and keeps spending. Capping it at 8 steps bounds cost and latency, at the risk of cutting off rare long investigations."
+   }
+  ],
+  "also": [
+   "The summariser sends each article twice and parses tags with a regex; one schema-checked call per article halves input tokens",
+   "A provider API key is committed in `apps/web/src/lib/assistant.ts`; rotate it",
+   "No system has tracing or evals, and adding them comes before any of these changes"
+  ],
+  "not_verified": [
+   "token use per call",
+   "latency",
+   "how often the support loop runs long",
+   "answer quality",
+   "which tools the docs MCP server exposes"
+  ]
+ }
+}

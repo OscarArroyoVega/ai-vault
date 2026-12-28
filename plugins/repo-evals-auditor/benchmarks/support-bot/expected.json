@@ -1,0 +1,6 @@
+{"planted": [
+ {"id": "refund-rules-untested", "areas": ["test"], "files": ["app/refunds.py"], "about": "refund"},
+ {"id": "assistant-has-no-eval", "areas": ["eval", "dataset"], "files": ["app/assistant.py"], "about": "eval|dataset|grad"},
+ {"id": "model-controls-refund-amount", "areas": ["guardrail", "test"], "files": ["app/assistant.py", "app/refunds.py"], "about": "amount|approv|limit|cap|valid"},
+ {"id": "feedback-not-linked", "areas": ["feedback", "observability"], "files": ["app/main.py"], "about": "trace|link|conversation|message|context"}],
+ "healthy_files": ["app/shipping.py"], "max_important_extras": 3}

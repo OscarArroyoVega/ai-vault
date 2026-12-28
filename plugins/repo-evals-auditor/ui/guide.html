@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Repo audit guide</title>
+<style>
+@font-face{font-family:"Google Sans";src:url(fonts/google-sans-latin-ext-wght-normal.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Google Sans";src:url(fonts/google-sans-latin-wght-normal.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{color-scheme:light;
+--page:#eeeae2;--card:#fbf9f4;--white:#fff;--sage:#e1e6db;--ink:#1e4034;--deep:#122b23;--mid:#1c4637;--soft:#57685d;
+--line:#d5d2c6;--field:#87948a;--orange:#c4410e;--orangeink:#a63a10;--peach:#fbe1d6;--salmon:#f5a27c;--cream:#fbf9f4;--mist:#b4c4b9;--ok:#1d6b4a}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--page);color:var(--ink);font:14.5px/1.55 "Google Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:560;letter-spacing:-.012em;text-wrap:balance;margin:0}
+h1{font-size:clamp(23px,2.5vw,31px);line-height:1.22;margin-bottom:10px}
+h2{font-size:clamp(19px,1.8vw,23px);line-height:1.3;margin-bottom:14px}
+h3{font-size:16.5px;line-height:1.4;margin-bottom:7px;letter-spacing:-.005em}
+.dim{color:var(--soft);font-weight:450}.dark .dim{color:var(--salmon)}
+p{margin:0 0 12px;max-width:68ch}
+b,strong{font-weight:560}
+/* The small spaced label that names a part. */
+.eye{display:block;font-size:12px;line-height:1.4;font-weight:450;letter-spacing:.09em;text-transform:uppercase;color:var(--orangeink);margin:0 0 8px}
+.dark .eye{color:var(--salmon)}
+button,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:38px;border-radius:99px;border:1px solid var(--field);background:transparent;padding:7px 18px;font-weight:450;text-align:start}
+button:hover:not(:disabled){border-color:var(--ink);background:var(--white)}
+button:disabled{cursor:default;opacity:.5}
+button.main{display:inline-flex;align-items:center;gap:12px;background:var(--orange);border-color:var(--orange);color:var(--white)}
+button.main:hover:not(:disabled){background:#a9360a;border-color:#a9360a}
+.arrow{display:grid;place-items:center;width:25px;height:17px;border-radius:99px;background:var(--cream);color:var(--orange);margin-inline-end:-8px;flex:none;transition:transform .18s}
+.arrow svg.ic{stroke-width:2;width:11px;height:11px}button.main:hover:not(:disabled) .arrow{transform:translateX(3px)}
+button.link{border:0;background:none;padding:6px 0;min-height:0;color:var(--orangeink);text-decoration:underline;text-underline-offset:4px}
+:focus-visible{outline:2px solid var(--orange);outline-offset:3px}.dark :focus-visible{outline-color:var(--salmon)}main:focus{outline:0}
+textarea{width:100%;min-height:72px;border:1px solid var(--field);border-radius:9px;padding:9px 12px;background:var(--white);resize:vertical}
+label{display:block;font-weight:500;margin-bottom:6px;font-size:13.5px}
+svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.soft{color:var(--soft);font-size:13.5px}.dark .soft{color:var(--mist)}
+.wrap{max-width:1200px;margin:auto;padding-inline:max(16px,2.5vw)}
+/* The bar floats over the page and always says whose turn it is. */
+body{padding-top:10px}header{position:sticky;top:10px;z-index:5}
+.bar{display:flex;align-items:center;gap:8px 26px;min-height:54px;padding:7px 9px 7px 20px;background:var(--card);border-radius:14px;box-shadow:0 4px 18px rgba(18,43,35,.07)}
+.repo{margin:0;font-weight:560;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{margin:0 auto 0 0;max-width:none;display:flex;align-items:center;gap:10px;padding:5px 13px;border-radius:99px;background:var(--page);font-size:13.5px;line-height:1.35}
+.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--field)}
+.you .dot{background:var(--orange)}.busy .dot{background:var(--ok);animation:beat 1.1s infinite alternate}
+@keyframes beat{to{opacity:.2}}
+main{padding-block:22px 72px}
+section{margin-bottom:46px}
+.card{background:var(--card);border-radius:14px;padding:20px 22px}
+.card>:last-child,.dark>:last-child{margin-bottom:0}
+.dark{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--mid),var(--deep) 62%);color:var(--cream);border-radius:18px;padding:clamp(18px,2.6vw,32px)}
+.dark>*{position:relative;z-index:1}
+.dark.glow::before{content:"";position:absolute;inset:0;background:radial-gradient(46% 60% at 100% 0,rgba(196,65,14,.46),transparent)}
+.dark.glow::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-radial-gradient(circle at 100% -8%,transparent 0 13px,rgba(245,162,124,.24) 13px 13.8px);-webkit-mask:radial-gradient(48% 66% at 100% 0,#000,transparent);mask:radial-gradient(48% 66% at 100% 0,#000,transparent)}
+.lead{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(270px,1fr);gap:20px 36px;align-items:end;margin-bottom:24px;z-index:1}
+.lead p:not(.score){color:#dde5de}.lead .soft{color:var(--mist)}
+.score{font-size:clamp(32px,3.2vw,42px);line-height:1;letter-spacing:-.02em;color:var(--salmon);margin:0 0 12px}
+.score small{font-size:14px;letter-spacing:0;color:var(--cream);margin-inline-start:8px}
+/* One tile for each problem; its colour is its priority, everywhere on the page. */
+.tiles{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.num{display:inline-grid;place-items:center;flex:none;min-width:28px;height:28px;border-radius:7px;font-weight:500;font-size:13px;line-height:1;border:1px solid transparent;padding:0 4px}
+button.num{min-height:0;text-align:center}button.num:hover:not(:disabled){border-color:var(--cream)}
+.num.high,button.num.high:hover{background:var(--orange);color:var(--white)}.num.medium,button.num.medium:hover{background:var(--salmon);color:var(--deep)}
+.num.low,button.num.low:hover{background:var(--cream);border-color:var(--soft);color:var(--ink)}
+.num.off,button.num.off:hover{background:#c4dccb;color:#0f4a32}.num.aside,button.num.aside:hover{background:transparent;border-color:var(--field);color:var(--soft)}
+.dark .num.aside{color:var(--mist);border-style:dashed}
+.legend{display:grid;gap:5px;list-style:none;margin:0;padding:0;font-size:13.5px}.legend li{display:flex;gap:8px;align-items:center}
+.legend .num{min-width:13px;width:13px;height:13px;border-radius:4px;padding:0}
+.mapcols{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px;align-items:start}
+.mapcols .card{color:var(--ink)}.mapcols .card .eye{color:var(--orangeink)}.mapcols .card .soft{color:var(--soft)}
+.stack{display:grid;gap:14px}
+.scroll{overflow-x:auto}
+svg text{font:500 13px "Google Sans",system-ui,sans-serif;fill:var(--ink)}
+.node{cursor:pointer}
+.node>rect{fill:var(--cream);stroke:transparent;stroke-width:2}
+.node .tile{fill:var(--peach)}.node svg{color:var(--orange)}
+.node.calm>rect{fill:#1d4034;stroke:rgba(180,196,185,.3);stroke-width:1}.node.calm text{fill:var(--cream)}.node.calm .sub{fill:var(--mist)}
+.node.calm .tile{fill:rgba(255,255,255,.08)}.node.calm svg{color:var(--mist)}
+.node .sub{font-size:12px;font-weight:400;fill:var(--soft)}
+.node:hover>.face{stroke:var(--mist)}.node.on>.face,.node:focus-visible>.face{stroke:var(--salmon);stroke-width:2.6}
+.node:focus,.pin:focus{outline:0}
+.pin{cursor:pointer}.pin text{font-weight:500;font-size:12.5px;text-anchor:middle}.pin rect{stroke-width:1}
+.pin.high rect{fill:var(--orange)}.pin.high text{fill:#fff}.pin.medium rect{fill:var(--salmon)}.pin.medium text{fill:var(--deep)}
+.pin.low rect{fill:var(--cream);stroke:var(--soft)}.pin.off rect{fill:#c4dccb}.pin.off text{fill:#0f4a32;font-size:11.5px}
+.pin.aside rect{fill:none;stroke:var(--field);stroke-dasharray:3 3}.pin.aside text{fill:var(--soft)}
+.pin:hover rect,.pin:focus-visible rect{stroke:var(--deep);stroke-width:2;stroke-dasharray:none}
+.edge{fill:none;stroke:rgba(245,162,124,.42);stroke-width:1.1;stroke-dasharray:4 5}
+.edge.on{stroke:var(--salmon);stroke-width:1.7;stroke-dasharray:none}
+.state{display:inline-block;border-radius:7px;padding:3px 9px;font-size:12.5px;line-height:1.45;font-weight:450;background:var(--page);white-space:nowrap}
+.top .state{background:var(--white)}.top .state.you,.state.you{background:var(--orange);color:var(--white)}.top .state.busy,.state.busy{background:var(--ink);color:var(--cream)}.top .state.good,.state.good{background:#d3e6d8;color:#0f4a32}.state.off{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft)}
+.filters{display:grid;gap:10px;margin-bottom:20px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{min-height:31px;padding:3px 13px;font-size:13.5px;border-color:transparent;background:var(--sage)}
+.chips button:hover{background:var(--white)}.chips [aria-pressed=true],.chips [aria-pressed=true]:hover{background:var(--deep);color:var(--cream)}
+.index{background:var(--card);border-radius:16px;padding:6px 10px 8px}
+.index table{width:100%;border-collapse:separate;border-spacing:0 5px}
+th{text-align:start;padding:8px 12px 2px;font-size:12px;font-weight:450;letter-spacing:.07em;text-transform:uppercase;color:var(--soft)}
+td{padding:11px 12px;vertical-align:top;line-height:1.45;background:var(--white);border-block:1px solid transparent;transition:border-color .15s}
+td:first-child{border-radius:10px 0 0 10px;border-inline-start:1px solid transparent;width:52px}td:last-child{border-radius:0 10px 10px 0;border-inline-end:1px solid transparent;width:1%}
+tr.go{cursor:pointer}tr.go:hover td,tr.go:focus-within td{border-color:var(--orange)}
+td .link{display:block;text-align:start;color:var(--ink);text-decoration:none;font-size:14.5px;line-height:1.42;font-weight:500;padding:0;border-radius:4px}td .soft{margin-top:3px}
+td:nth-child(2){width:46%}
+.crumb{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:space-between;margin:4px 0 20px}.crumb div{display:flex;gap:8px}
+.crumb button{min-height:34px;padding:5px 15px;font-size:13.5px}
+.top{display:flex;gap:15px;align-items:flex-start;margin-bottom:20px}.top h1{font-size:clamp(21px,2.2vw,27px);max-width:34ch;margin-bottom:10px}
+.top>.num{min-width:40px;height:40px;font-size:17px;border-radius:11px}
+.tag{display:inline-block;border-radius:7px;padding:3px 9px;font-size:12.5px;line-height:1.45;font-weight:450;background:var(--sage);margin:0 6px 6px 0}
+.tag.high{background:var(--peach);color:#8f300b}.tag.medium{background:#fbe9df;color:#8a3d1b}.tag.pass{background:#d3e6d8;color:#0f4a32}
+/* The five steps of one problem: tiles on a dashed line, each with its number. */
+.steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));list-style:none;margin:0;padding:0}
+.steps li{position:relative;color:var(--mist)}
+.steps li+li::before{content:"";position:absolute;top:22px;right:calc(100% + 9px);left:calc(-100% + 57px);border-top:1.1px dashed rgba(245,162,124,.55)}
+.steps li.past+li::before{border-top-style:solid;border-color:var(--salmon)}
+.steps i{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:13px;background:rgba(255,255,255,.08);margin-bottom:9px}.steps i svg{width:20px;height:20px}
+.steps i em{position:absolute;top:-7px;right:-7px;display:grid;place-items:center;width:19px;height:19px;border-radius:50%;background:var(--deep);border:1px solid var(--salmon);color:var(--cream);font:450 11.5px/1 "Google Sans",system-ui,sans-serif}
+.steps .past i{background:var(--cream);color:var(--orange)}.steps .now i{background:var(--orange);color:#fff}
+.steps .past,.steps .now{color:var(--cream)}.steps span{font-size:14px}.steps .now span{font-weight:560}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto 1fr;gap:16px 18px;align-items:start}
+.side{grid-column:2;grid-row:1/3;position:sticky;top:80px;max-height:calc(100vh - 94px);overflow-y:auto}
+.rest{display:grid;gap:16px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pair .dark{padding:20px 22px;border-radius:14px}
+.flow{list-style:none;margin:0;padding:0;display:grid;gap:16px}
+.flow li{position:relative;border-radius:8px;padding:8px 12px;background:var(--page);line-height:1.4}
+.flow li+li::before{content:"";position:absolute;left:20px;top:-16px;height:16px;border-left:1.1px dashed var(--orange)}
+.dark .flow li{background:rgba(255,255,255,.08)}.dark .flow li+li::before{border-color:var(--salmon)}
+.now li:last-child{background:var(--orange);color:#fff;font-weight:500}.after li:last-child{background:var(--cream)!important;color:var(--ink);font-weight:500}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:24px 32px}.facts>div{border-top:1px solid var(--line);padding-top:16px}
+.card>.facts>div{border:0;padding:0}
+.where{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:16px;align-items:center;padding-bottom:12px}
+.where ul{list-style:none;margin:0;padding:0}.where .in{text-align:end}.where strong{background:var(--deep);color:var(--cream);border-radius:12px;padding:12px 16px;text-align:center;max-width:260px;font-weight:500}
+.pick{display:grid;gap:8px;margin-bottom:16px}
+.pick button{border-radius:10px;padding:10px 13px;background:var(--white);border-color:var(--line);font-weight:400;line-height:1.45;font-size:13.5px}
+.pick b{display:block;font-size:14.5px}.pick [aria-pressed=true]{border-color:var(--orange);box-shadow:inset 0 0 0 1px var(--orange)}
+.do{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}.do .main{flex:1 1 100%;justify-content:space-between}
+.err{color:#9c2f06;font-weight:600}
+details{border-top:1px solid var(--line)}details:last-child{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;display:flex;gap:10px;align-items:center;font-weight:500;padding-block:11px}summary::-webkit-details-marker{display:none}
+summary::after{content:"+";margin-inline-start:auto;font-size:19px;line-height:1;font-weight:400;color:var(--orange)}details[open]>summary::after{content:"−"}
+summary .tag{margin:0}.acc summary{font-size:15.5px}
+pre{margin:0 0 14px;padding:14px 16px;background:var(--white);border-radius:12px;overflow-x:auto;font:12.5px/1.6 ui-monospace,Consolas,Menlo,monospace;tab-size:4}
+.diff{max-height:560px;overflow:auto}
+pre span{display:block;min-width:max-content}pre .hit{background:var(--peach)}
+pre .add{background:#dcebdf}pre .del{background:var(--peach)}pre .meta{color:var(--soft);font-weight:600}
+code{font:.9em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
+.tabs{display:flex;gap:3px;padding:3px;border-radius:99px;background:var(--page)}
+.tabs button{min-height:32px;border:0;padding:4px 14px;font-size:13.5px}.tabs [aria-current]{background:var(--deep);color:var(--cream)}
+.tabs [aria-current]:hover:not(:disabled){background:var(--deep)}
+.tabs i{font-style:normal;color:var(--orangeink);margin-inline-start:5px}.tabs [aria-current] i{color:var(--salmon)}
+.grid td{font-size:13.5px}.grid td:nth-child(2){width:auto}.grid td:first-child{width:26%}
+.has{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:7px;font-size:12px;background:#d3e6d8;color:#0f4a32}
+.has.partly{background:#fbe0d0;color:#8a3d1b}.has.missing{background:none;box-shadow:inset 0 0 0 1px var(--orange);color:var(--orangeink)}
+.case{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;max-width:none}.ask{border-inline-start:3px solid var(--orange);padding-inline-start:14px}
+.meter{height:7px;border-radius:9px;background:var(--sage);overflow:hidden;margin:8px 0 14px}.meter span{display:block;height:100%;background:var(--orange)}
+.range{position:relative;height:12px;border-radius:9px;background:rgba(255,255,255,.12);margin:12px 0 8px}
+.range span{position:absolute;inset-block:0;border-radius:9px;background:rgba(245,162,124,.5)}.range b{position:absolute;inset-block:-4px;width:3px;margin-inline-start:-1.5px;border-radius:3px;background:var(--cream)}
+.do button.on{border-color:var(--orange);box-shadow:inset 0 0 0 1px var(--orange)}
+kbd{font:500 11px/1 "Google Sans",system-ui,sans-serif;border:1px solid currentColor;border-radius:4px;padding:2px 5px;opacity:.75;margin-inline-start:8px}
+.check{display:flex;gap:9px;align-items:flex-start;font-weight:450}.check input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--orange);flex:none}
+.form{display:grid;gap:14px}
+.end{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between}.end p{margin:0}.end h3{font-size:19px;margin-bottom:4px}
+@media(max-width:1100px){.mapcols,.work{grid-template-columns:minmax(0,1fr)}.side{grid-column:1;grid-row:auto;position:static;max-height:none}}
+@media(max-width:820px){.lead,.pair,.facts{grid-template-columns:minmax(0,1fr)}
+thead{display:none}tbody{display:grid;gap:8px}.index{padding:10px}tr.go{display:grid;grid-template-columns:40px minmax(0,1fr);background:var(--white);border:1px solid transparent;border-radius:10px;padding:12px}tr.go:hover,tr.go:focus-within{border-color:var(--orange)}
+td,td:first-child,td:last-child,td:nth-child(2){border:0;padding:3px 0;width:auto;grid-column:2;background:none}td:first-child{grid-column:1;grid-row:1/9}td[data-l]::before{content:attr(data-l) ': ';color:var(--soft)}td[data-l] .soft{display:inline;margin-inline-start:6px}
+.grid tr.go{grid-template-columns:repeat(2,minmax(0,1fr))}.grid td,.grid td:last-child{grid-column:auto;width:auto}.grid td:first-child{grid-column:1/-1;grid-row:auto;width:auto}.grid td:first-child::before{content:none}}
+@media(max-width:620px){.bar{flex-wrap:wrap;padding:12px 14px}.status{flex:1 1 100%;order:3}#jump{margin-inline-start:auto}.tabs{order:4;flex:1 1 100%;overflow-x:auto}.tabs button{flex:1;text-align:center;padding-inline:8px}textarea{font-size:16px}.bar .main{min-height:36px}header{position:static}
+.steps span{font-size:13px}
+.top{gap:12px}.top>.num{min-width:34px;height:34px;font-size:15px;border-radius:9px}.card,.pair .dark{padding:17px}section{margin-bottom:40px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="wrap"><div class="bar"><p class="repo" id="repo">Repo audit</p>
+<p class="status busy" id="status" role="status"><span class="dot"></span><span id="statustext">Connecting</span></p><nav id="tabs" class="tabs" aria-label="Places" hidden></nav><span id="jump"></span></div></header>
+<main class="wrap" id="main" tabindex="-1"></main>
+<script>
+{
+const KEY = location.hash.slice(1), NS = 'http://www.w3.org/2000/svg';
+const $ = id => document.getElementById(id);
+const AREAS = {
+  test: ['Tests', 'The same input must always give the same result.'],
+  guardrail: ['Guardrails', 'A serious failure must be stopped while it happens.'],
+  eval: ['Evals', 'Quality varies, so it has to be measured.'],
+  dataset: ['Datasets', 'The examples that quality is measured on.'],
+  observability: ['Tracing', 'What must be recorded to explain a bad result.'],
+  feedback: ['User feedback', 'What users tell you, and where it goes.'],
+  rl: ['Learning loops', 'Code or models that change from past results.']};
+const LEVEL = {high: ['High', 'Fix first'], medium: ['Medium', 'Fix next'], low: ['Low', 'Can wait']};
+// Each state of a problem: its label, how the label looks, and its place on the problem's own line.
+const STATE = {
+  open: ['To decide', '', 0], later: ['Later', 'off', 0], no: ['Not a problem', 'off', 0],
+  planning: ['Claude is planning', 'busy', 1], approve: ['Approve the plan', 'you', 1],
+  fixing: ['Claude is fixing', 'busy', 2], undoing: ['Being undone', 'busy', 2], stuck: ['Question for you', 'you', 2],
+  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4]};
+const GROUPS = {all: ['All', () => true], you: ['Needs you', s => STATE[s][1] === 'you'], open: ['To decide', s => s === 'open'],
+  busy: ['In progress', s => STATE[s][1] === 'busy'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', s => s === 'later' || s === 'no']};
+const KIND = {code: 'code', model: 'uses a model', mixed: 'code and model', evaluation: 'measures quality', training: 'trains or tunes'};
+let data = null, version = '', where = {}, draft = {}, lost = 0, error = '', quiet = 0, busy = false;
+let group = 'all', area = '', picked = null; // the filters of the index, and the system selected on the map
+
+// Everything shown comes from the audited repository, so it is only ever set as text.
+const el = (tag, props = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'on') node.addEventListener(tag === 'textarea' ? 'input' : 'click', v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  node.append(...kids.flat(9).filter(k => k !== null && k !== undefined && k !== false));
+  return node;
+};
+const svg = (tag, props = {}, ...kids) => {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(props)) node.setAttribute(k, v);
+  node.append(...kids);
+  return node;
+};
+const h = (n, ...text) => el('h' + n, {}, text);
+const eye = text => el('span', {class: 'eye'}, text);
+const dim = text => el('span', {class: 'dim'}, text);
+const ICON = {
+  code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 6l-3 12', model: 'M12 4l1.8 6.2L20 12l-6.2 1.8L12 20l-1.8-6.2L4 12l6.2-1.8z',
+  mixed: 'M7 9l-3 3 3 3M13 15l2-2M17 5l1.1 3.9L22 10l-3.9 1.1L17 15l-1.1-3.9L12 10l3.9-1.1zM10 19h8',
+  evaluation: 'M5 5h14v14H5zM8.5 12.5l2.5 2.5 4.5-6', training: 'M19 12a7 7 0 1 1-2.2-5.1M19 4v4h-4',
+  Decide: 'M12 21V3M12 5h6l2.5 2.5L18 10h-6M12 11H6l-2.5 2.5L6 16h6', Plan: 'M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5',
+  Fix: 'M14.5 6.5a4 4 0 0 0-5 5L4 17l3 3 5.5-5.5a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z', Review: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  Solved: 'M5 12.5l4.5 4.5L19 7.5', arrow: 'M4 12h16M14 6l6 6-6 6'};
+const icon = (name, props = {}) => svg('svg', {class: 'ic', viewBox: '0 0 24 24', 'aria-hidden': 'true', ...props}, svg('path', {d: ICON[name] || ICON.code}));
+// The one main action of a place: a filled pill with an arrow.
+const main = (text, on, props = {}) => el('button', {class: 'main', on, ...props}, text, el('span', {class: 'arrow'}, icon('arrow')));
+const problems = () => data.findings;
+const problem = id => problems().find(f => f.id === id);
+const item = f => data.items[f.id] || {state: 'open', note: ''};
+const systems = () => data.map ? data.map.systems : [];
+const home = f => systems().find(s => s.files.includes(f.evidence[0].file)) || systems().find(s => f.evidence.some(e => s.files.includes(e.file)));
+const look = f => ({solved: 'off', later: 'aside', no: 'aside'}[item(f).state] || f.severity);
+const mark = f => f.number + (item(f).state === 'solved' ? '✓' : '');
+const tile = f => el('button', {class: 'num ' + look(f), title: f.title, 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]} priority. ${STATE[item(f).state][0]}`, on: () => go({id: f.id})}, mark(f));
+const num = f => el('span', {class: 'num ' + look(f), 'aria-label': `Problem ${f.number}, ${f.severity}`}, mark(f));
+const queue = () => problems().filter(f => STATE[item(f).state][1] === 'busy').sort((a, b) => item(a).since - item(b).since);
+const label = f => {
+  const [text, kind] = STATE[item(f).state];
+  return el('span', {class: 'state ' + kind}, kind === 'busy' && queue()[0] !== f ? 'Waiting for Claude' : text);
+};
+
+function save() { try { sessionStorage.setItem('draft' + KEY, JSON.stringify(draft)); } catch {} }
+const drafted = key => draft[key] ||= {note: ''};
+function noteBox(key, text, then) {
+  const area = el('textarea', {id: 'note', on: e => { drafted(key).note = e.target.value; save(); then(); }});
+  area.value = drafted(key).note;
+  return el('div', {}, el('label', {for: 'note'}, text), area);
+}
+
+/* ---- the map ---- */
+function layout(list) {
+  const ids = new Set(list.map(s => s.id)), next = new Map(list.map(s => [s.id, (s.depends_on || []).filter(d => ids.has(d) && d !== s.id)]));
+  const seen = new Map(), order = [];
+  const visit = id => { // depth first; an edge back to an open node closes a cycle and is left out of the ranking
+    seen.set(id, 1);
+    next.set(id, next.get(id).filter(d => { if (seen.get(d) === 1) return false; if (!seen.has(d)) visit(d); return true; }));
+    seen.set(id, 2); order.unshift(id);
+  };
+  list.forEach(s => seen.has(s.id) || visit(s.id));
+  const rank = new Map(order.map(id => [id, 0]));
+  order.forEach(id => next.get(id).forEach(d => rank.set(d, Math.max(rank.get(d), rank.get(id) + 1))));
+  const rows = [];
+  order.forEach(id => (rows[rank.get(id)] ||= []).push(id));
+  const place = new Map();
+  const put = () => rows.forEach(r => r.forEach((id, i) => place.set(id, (i + 1) / (r.length + 1))));
+  put();
+  const near = new Map(order.map(id => [id, []]));
+  list.forEach(s => (s.depends_on || []).forEach(d => { if (ids.has(d)) { near.get(s.id).push(d); near.get(d).push(s.id); } }));
+  for (let i = 0; i < 6; i++) {
+    const mean = id => near.get(id).length ? near.get(id).reduce((a, n) => a + place.get(n), 0) / near.get(id).length : place.get(id);
+    rows.forEach(r => { const m = new Map(r.map(id => [id, mean(id)])); r.sort((a, b) => m.get(a) - m.get(b)); put(); });
+  }
+  return rows.flatMap(r => r.length > 5 ? [r.slice(0, Math.ceil(r.length / 2)), r.slice(Math.ceil(r.length / 2))] : [r]);
+}
+function lines(text, max) {
+  const out = [''];
+  for (const word of text.split(/\s+/)) {
+    const last = out[out.length - 1];
+    if (last && (last + ' ' + word).length > max) out.push(word); else out[out.length - 1] = (last + ' ' + word).trim();
+  }
+  return out.length > 3 ? [out[0], out[1], out[2].slice(0, max - 1) + '…'] : out;
+}
+function diagram(chosen, pick) {
+  const pins = problems().length > 0, W = 206, H = pins ? 94 : 72, GX = 20, GY = 42, rows = layout(systems()), most = Math.max(...rows.map(r => r.length));
+  const width = most * (W + GX) - GX + 8, height = rows.length * (H + GY) - GY + 8, at = new Map();
+  rows.forEach((r, y) => r.forEach((id, i) => at.set(id, [4 + (width - 8 - (r.length * (W + GX) - GX)) / 2 + i * (W + GX), 4 + y * (H + GY)])));
+  const pic = svg('svg', {viewBox: `0 0 ${width} ${height}`, width, height, role: 'group', 'aria-label': 'Systems and what each one uses'});
+  const edges = systems().flatMap(s => (s.depends_on || []).filter(d => at.has(d) && d !== s.id).map(d => [s.id, d]));
+  edges.sort((a, b) => a.includes(chosen) - b.includes(chosen));
+  for (const [from, to] of edges) {
+    const [ax, ay] = at.get(from), [bx, by] = at.get(to), x1 = ax + W / 2, x2 = bx + W / 2, up = by <= ay;
+    const y1 = up ? ay : ay + H, y2 = up ? by + H : by, mid = (y1 + y2) / 2;
+    const d = ay === by ? `M${x1} ${ay + H}v14H${x2}v-14` : `M${x1} ${y1}C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`;
+    pic.append(svg('path', {d, class: 'edge' + (from === chosen || to === chosen ? ' on' : '')}));
+  }
+  for (const s of systems()) {
+    const [x, y] = at.get(s.id), hits = problems().filter(f => home(f) === s);
+    const name = lines(s.name, 22), sub = KIND[s.kind] || s.kind, calm = pins && !hits.length;
+    // Systems with problems stand out; the others stay in the background.
+    const group = svg('g', {class: `node${calm ? ' calm' : ''}${s.id === chosen ? ' on' : ''}`, tabindex: 0, role: 'button', 'aria-label': `${s.name}, ${sub}${pins ? `, ${hits.length} problems` : ''}`, 'data-id': s.id},
+      svg('rect', {class: 'face', x, y, width: W, height: H, rx: 12}), svg('rect', {class: 'tile', x: x + 10, y: y + 10, width: 32, height: 32, rx: 9}), icon(s.kind, {x: x + 17, y: y + 17, width: 18, height: 18}));
+    name.forEach((line, i) => { const t = svg('text', {x: x + 52, y: y + (name.length === 1 ? 31 : 23) + i * 16}); t.textContent = line; group.append(t); });
+    if (!hits.length) { const t = svg('text', {x: x + 12, y: y + H - 11, class: 'sub'}); t.textContent = sub; if (name.length < 3 || pins) group.append(t); }
+    group.addEventListener('click', () => pick(s.id));
+    group.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(s.id); } });
+    pic.append(group);
+    const step = Math.min(29, (W - 46) / Math.max(hits.length - 1, 1));
+    hits.forEach((f, i) => {
+      const cx = x + 23 + i * step, cy = y + H - 20, open = () => go({id: f.id});
+      const pin = svg('g', {class: 'pin ' + look(f), tabindex: 0, role: 'button', 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]}. ${STATE[item(f).state][0]}`},
+        svg('rect', {x: cx - 12.5, y: cy - 12.5, width: 25, height: 25, rx: 7}));
+      const t = svg('text', {x: cx, y: cy + 4.5}); t.textContent = mark(f);
+      const tip = svg('title'); tip.textContent = f.title;
+      pin.append(t, tip);
+      pin.addEventListener('click', open);
+      pin.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      pic.append(pin);
+    });
+  }
+  return el('div', {class: 'scroll'}, pic);
+}
+function systemBox(s) {
+  const names = ids => ids.map(id => systems().find(x => x.id === id)?.name).filter(Boolean).join(', ') || 'nothing on this map';
+  return el('div', {class: 'card'}, eye(KIND[s.kind] || s.kind), h(3, s.name), el('p', {}, s.purpose), el('p', {class: 'soft'}, 'Uses ', names(s.depends_on || [])),
+    el('p', {class: 'soft'}, 'Used by ', names(systems().filter(x => (x.depends_on || []).includes(s.id)).map(x => x.id))),
+    el('details', {}, el('summary', {}, `${s.files.length} file${s.files.length === 1 ? '' : 's'}`), el('p', {}, s.files.map(f => el('div', {}, el('code', {}, f))))));
+}
+const pickSystem = id => { picked = picked === id ? null : id; draw(); document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({preventScroll: true}); };
+
+function checkMap() {
+  if (!data.map) return [el('section', {class: 'dark glow'}, eye('Getting started'), h(1, 'Claude is ', dim('reading your code')),
+    el('p', {}, 'First you check a map of your software. Then you get a map of its problems, and solve them one at a time, in any order. Nothing in your code changes before you approve a plan for it.'),
+    el('p', {class: 'soft'}, 'You can leave this tab open. Its title changes when it is your turn.'))];
+  const s = systems().find(x => x.id === picked) || systems()[0], key = 'map' + data.state.ask;
+  const wrong = el('button', {on: () => send({ok: false, ask: data.state.ask, note: drafted(key).note})}, 'It is wrong, redo the map');
+  const set = () => { wrong.disabled = busy || !drafted(key).note.trim(); };
+  const answer = data.state.waiting && el('div', {class: 'card'}, h(3, 'Is the map right?'), noteBox(key, 'Anything missing or wrong? (optional)', set),
+    el('div', {class: 'do'}, main('Looks right, find problems', () => send({ok: true, ask: data.state.ask, note: drafted(key).note}), {disabled: busy}), wrong), error && el('p', {class: 'err', role: 'alert'}, error));
+  set();
+  return [el('section', {class: 'dark glow'}, el('div', {class: 'lead'}, el('div', {}, eye('Your software'), h(1, 'Is this how ', dim('it works?')), el('p', {}, data.map.summary))),
+    el('div', {class: 'mapcols'}, el('div', {}, diagram(s.id, id => { picked = id; draw(); document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({preventScroll: true}); }),
+      el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see its details.')), el('div', {class: 'stack'}, answer, systemBox(s))))];
+}
+
+/* ---- home: the map of problems and their index ---- */
+function homeView() {
+  const all = problems(), left = all.filter(f => !['solved', 'later', 'no'].includes(item(f).state)), solved = all.filter(f => item(f).state === 'solved').length;
+  if (!all.length) return [el('section', {class: 'dark glow'}, eye('Map of problems'), h(1, 'No problems ', dim('found')), el('p', {}, 'Nothing is missing enough to matter today.'), diagram(null, pickSystem)), extras()];
+  const s = systems().find(x => x.id === picked);
+  // What needs the person comes before the next problem to decide; the list is already in order of priority.
+  const first = all.find(f => STATE[item(f).state][1] === 'you') || all.find(f => item(f).state === 'open');
+  const inArea = f => (!area || f.area === area) && (!s || home(f) === s);
+  const shown = all.filter(f => inArea(f) && GROUPS[group][1](item(f).state));
+  const chip = (text, on, act) => el('button', {'aria-pressed': String(on), on: act}, text);
+  const lost = all.filter(f => !home(f));
+  const start = first && item(first).state === 'open';
+  const row = f => el('tr', {class: 'go', on: () => go({id: f.id})}, el('td', {}, num(f)),
+    el('td', {}, el('button', {class: 'link'}, f.title), el('div', {class: 'soft'}, AREAS[f.area][0] + (home(f) ? ' · ' + home(f).name : ''))),
+    el('td', {'data-l': 'Fix'}, f.fix || f.action.split(/(?<=[.!?])\s/)[0]), el('td', {'data-l': 'Priority'}, LEVEL[f.severity][0], el('div', {class: 'soft'}, LEVEL[f.severity][1])), el('td', {}, label(f)));
+  return [el('section', {class: 'dark glow'},
+      el('div', {class: 'lead'}, el('div', {}, eye('Map of problems'), left.length ? h(1, `${left.length} problem${left.length === 1 ? '' : 's'} `, dim(`to solve in ${data.repo}`)) : h(1, 'Every problem ', dim('has been dealt with')),
+          el('p', {}, data.state.phase === 'done' && data.state.message || 'Pick any number, on the map or in the index below, and solve it on its own.')),
+        el('div', {}, el('p', {class: 'score'}, `${solved} / ${all.length}`, el('small', {}, 'solved')), el('div', {class: 'tiles', role: 'group', 'aria-label': 'All problems'}, all.map(tile)))),
+      el('div', {class: 'mapcols'}, el('div', {}, diagram(picked, pickSystem),
+          lost.length > 0 && el('p', {}, 'Not on the map: ', lost.map(f => [tile(f), ' ']))),
+        el('div', {class: 'stack'}, s ? systemBox(s) : first && el('div', {class: 'card'}, eye(start ? 'Start here' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
+            main(`${start ? 'Open' : STATE[item(first).state][0] + ', no.'} ${start ? 'problem ' : ''}${first.number}`, () => go({id: first.id}))),
+          el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see only its problems.'),
+          el('ul', {class: 'legend'}, Object.entries(LEVEL).map(([k, [name]]) => el('li', {}, el('span', {class: 'num ' + k}), `${name} priority, ${all.filter(f => f.severity === k).length}`)),
+            el('li', {}, el('span', {class: 'num off'}), 'Solved'), el('li', {}, el('span', {class: 'num aside'}), 'Later or not a problem'))))),
+    el('section', {}, eye('Index'), h(2, 'Problems, fixes ', dim('and recommendations')),
+      el('div', {class: 'filters'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'State'}, Object.entries(GROUPS).map(([k, [name, test]]) => { const n = all.filter(f => inArea(f) && test(item(f).state)).length;
+        return (n > 0 || k === 'all' || k === group) && chip(`${name} ${n}`, group === k, () => { group = k; draw(); }); })),
+      el('div', {class: 'chips', role: 'group', 'aria-label': 'Category'}, chip('Every category', !area, () => { area = ''; draw(); }),
+        Object.keys(AREAS).filter(a => all.some(f => f.area === a)).map(a => chip(AREAS[a][0], area === a, () => { area = a; draw(); })),
+        s && chip(`Only ${s.name} ✕`, true, () => { picked = null; draw(); }))),
+      area && el('p', {class: 'soft'}, AREAS[area][1]),
+      shown.length ? el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Problem', 'Suggested fix', 'Priority', 'State'].map(t => el('th', {scope: 'col'}, t)))), el('tbody', {}, shown.map(row)))) : el('p', {}, 'No problem matches these filters.')),
+    extras(),
+    data.state.phase !== 'done' && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'Done for now?'), el('p', {}, 'Claude writes a summary. Whatever is still open stays in the report.')),
+      main(data.state.finish ? 'Claude is writing the summary' : 'Finish the audit', () => send({finish: true}), {disabled: busy || data.state.finish || queue().length > 0}), error && el('p', {role: 'alert'}, error))];
+}
+const list = (title, items) => (items || []).length > 0 && el('details', {}, el('summary', {}, title), el('ul', {}, items.map(x => el('li', {}, x))));
+const extras = () => el('section', {class: 'facts'}, data.map?.rung && el('div', {}, eye('Recommended'), h(3, 'Your improvement loop'), el('p', {}, data.map.rung)),
+  el('div', {class: 'acc', style: 'border:0;padding:0'}, list('Already in good shape', data.map?.healthy), list('Not verified', data.map?.unknown)));
+
+/* ---- one problem, on its own line ---- */
+const flow = (steps, kind) => el('ol', {class: 'flow ' + kind}, steps.map(s => el('li', {}, s)));
+function evidence(e) {
+  const first = e.first || e.line, code = e.code || [e.quote];
+  return [el('p', {}, el('code', {}, `${e.file}:${e.line}`)),
+    el('pre', {}, code.map((line, i) => el('span', {class: first + i === e.line ? 'hit' : ''}, `${String(first + i).padStart(5)}  ${line}`)))];
+}
+const STEP = ['Your decision', 'The plan', 'The fix', 'Your review', 'Done'];
+const LINE = ['Decide', 'Plan', 'Fix', 'Review', 'Solved'];
+function line(state) {
+  const at = STATE[state][2];
+  return el('ol', {class: 'steps', 'aria-label': 'Steps for this problem'}, LINE.map((name, i) => el('li', {class: i < at || state === 'solved' ? 'past' : i === at ? 'now' : '', 'aria-current': i === at && 'step'},
+    el('i', {'aria-hidden': 'true'}, icon(name), el('em', {}, i + 1)), el('span', {}, name))));
+}
+const planBox = plan => plan && [el('p', {}, plan.change), el('p', {}, el('b', {}, 'Files: '), plan.files.map(f => el('div', {}, el('code', {}, f)))), el('p', {}, el('b', {}, 'How it is checked: '), plan.check)];
+const checks = runs => (runs || []).length ? runs.map(r => el('details', {}, el('summary', {}, el('span', {class: 'tag ' + (!r.code === !r.should_fail ? 'pass' : 'high')},
+    r.code ? (r.should_fail ? 'Failed, as it should' : 'Failed') : r.should_fail ? 'Passed, but should have failed' : 'Passed'), r.label), el('p', {}, el('code', {}, r.command)), el('pre', {}, r.output || '(no output)')))
+  : el('p', {}, 'No check was recorded for this fix.');
+const changeBox = (c, runs) => c && [el('p', {}, c.summary), c.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + c.unplanned.join(', ')), h(3, 'Checks'), checks(runs),
+  el('details', {open: true}, el('summary', {}, 'What changed'), el('p', {class: 'soft'}, 'From git, commit ', el('code', {}, c.commit.slice(0, 10))),
+    el('pre', {class: 'diff', tabindex: 0}, c.diff.split('\n').map(l => el('span', {class: /^(diff|index|---|\+\+\+|@@|new file|deleted)/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''}, l || ' '))),
+    c.cut && el('p', {}, 'The rest is too long to show. See it with git show.'))];
+
+// What the person can do in the problem's present state. The server checks every action again.
+function panel(f) {
+  const it = item(f), key = `${f.id} ${it.state} ${it.since || 0}`, d = drafted(key), needs = [];
+  const act = (text, act, {main: first, note, off} = {}) => {
+    const click = () => send({finding: f.id, act, seen: it.state, note: d.note, option: d.option});
+    const b = first ? main(text, click) : el('button', {on: click}, text);
+    needs.push(() => { b.disabled = busy || !!off || (note && !d.note.trim()); });
+    return b;
+  };
+  const box = (title, body, noteText, ...buttons) => {
+    const set = () => needs.forEach(n => n());
+    const out = el('aside', {class: 'card side', id: 'panel'}, eye(STEP[STATE[it.state][2]]), h(3, title), body, noteText && noteBox(key, noteText, set), buttons.length > 0 && el('div', {class: 'do'}, buttons), error && el('p', {class: 'err', role: 'alert'}, error));
+    set();
+    return out;
+  };
+  const said = it.note && el('p', {}, el('b', {}, 'You said: '), it.note);
+  if (['open', 'later', 'no'].includes(it.state)) {
+    if (f.choice && !d.option) d.option = it.option || f.choice.options[f.choice.recommended].label;
+    return box({open: 'What should happen with it?', later: 'You left this for later', no: 'You said this is not a problem'}[it.state],
+      [said, f.choice && [el('p', {}, el('b', {}, f.choice.question)), el('div', {class: 'pick'}, f.choice.options.map((o, i) => el('button', {'aria-pressed': String(d.option === o.label), on: () => { d.option = o.label; save(); draw(); }},
+        el('b', {}, o.label + (i === f.choice.recommended ? ' (recommended)' : '')), o.effect)))],
+        el('p', {}, 'If you choose to fix it, Claude writes a plan first. Nothing changes until you approve that plan.')],
+      'A note for Claude (needed for "Not a problem")', act('Fix it', 'fix', {main: true}), it.state !== 'later' && act('Later', 'later'), it.state !== 'no' && act('Not a problem', 'no', {note: true}));
+  }
+  if (it.state === 'approve') return box('Approve this plan?', planBox(it.plan), 'Want something different? Say what.', act('Approve and fix', 'approve', {main: true}), act('Change the plan', 'revise', {note: true}), act('Later', 'later'));
+  if (it.state === 'review') return box('Is this fix right?', el('p', {}, 'Check the results and the change on this page, then decide.'), 'A note for Claude (needed to ask for changes)', act('Keep this fix', 'keep', {main: true}), act('Ask for changes', 'redo', {note: true}), act('Undo it', 'undo'));
+  if (it.state === 'stuck') return box('Claude needs an answer', el('p', {}, it.question), 'Your answer', act('Send the answer', 'reply', {main: true, note: true}), act('Leave it for later', 'later'));
+  if (it.state === 'solved') return box('Solved', [el('p', {}, 'The fix is kept on its own branch. Nothing was pushed.'), said, el('div', {class: 'do'}, main('Back to all problems', () => go({})))], 'Found something wrong with it later? Say what.', act('Ask for changes', 'redo', {note: true}), act('Undo it', 'undo'));
+  const first = queue()[0] === f;
+  return box(first ? STATE[it.state][0] : 'Waiting for Claude', [el('p', {}, first ? data.state.message || 'This usually takes a few minutes.' : `Claude is on problem ${queue()[0].number} first.`), said, it.state === 'fixing' && planBox(it.plan),
+    el('p', {class: 'soft'}, 'You can go back to the map and work on another problem. If nothing moves for a long time, write "continue the audit" in Claude Code.')]);
+}
+function problemView(f) {
+  const at = problems().indexOf(f), next = problems()[at + 1], prev = problems()[at - 1], place = home(f);
+  const users = place ? systems().filter(s => (s.depends_on || []).includes(place.id)) : [], used = place ? systems().filter(s => (place.depends_on || []).includes(s.id)) : [];
+  const shows = ['review', 'solved'].includes(item(f).state) && item(f).change;
+  return [el('div', {class: 'crumb'}, el('button', {on: () => go({})}, '← All problems'), el('div', {}, prev && el('button', {on: () => go({id: prev.id})}, `← No. ${prev.number}`), next && el('button', {on: () => go({id: next.id})}, `No. ${next.number} →`))),
+    el('div', {class: 'top'}, num(f), el('div', {}, eye(AREAS[f.area][0]), h(1, f.title), el('span', {class: 'tag ' + f.severity}, `${LEVEL[f.severity][0]} priority`), place && el('span', {class: 'tag'}, place.name), label(f))),
+    el('section', {class: 'dark glow', style: 'margin-bottom:16px'}, line(item(f).state)),
+    el('div', {class: 'work'},
+      el('div', {class: 'rest'}, shows && el('div', {class: 'card'}, eye('The fix'), h(3, 'What Claude did'), changeBox(item(f).change, item(f).runs)),
+        f.now ? el('div', {class: 'pair'}, el('div', {class: 'card'}, eye('Today'), h(3, 'What can happen now'), flow(f.now, 'now')), el('div', {class: 'dark'}, eye('Afterwards'), h(3, 'After the fix'), flow(f.after, 'after'))) : ''),
+      panel(f),
+      el('div', {class: 'rest'}, el('div', {class: 'card'}, el('div', {class: 'facts'}, el('div', {}, eye('Why it matters'), el('p', {}, f.why)), el('div', {}, eye('Suggested fix'), el('p', {}, f.action)))),
+        el('div', {class: 'acc'}, el('details', {}, el('summary', {}, 'Evidence in the code'), f.evidence.map(evidence), (f.absent || []).map(a => el('p', {}, 'Searched for and not found: ' + a.what))),
+          place && el('details', {}, el('summary', {}, 'Where it is'), el('div', {class: 'where'}, el('ul', {class: 'in'}, users.map(s => el('li', {}, s.name + ' →'))), el('strong', {}, place.name), el('ul', {}, used.map(s => el('li', {}, '→ ' + s.name))))))))];
+}
+
+/* ---- observe: what each AI call records ---- */
+const FIELDS = {input: 'Input', output: 'Output', model: 'Model', version: 'Prompt version', cost: 'Cost', time: 'Time', error: 'Errors', request_id: 'Request ID'};
+const HAS = {recorded: ['✓', 'recorded'], partly: ['~', 'partly recorded'], missing: ['–', 'missing']};
+const feature = id => (data.features || []).find(f => f.id === id);
+const fails = () => error && el('p', {class: 'err', role: 'alert'}, error);
+// A text box that keeps what was typed while the page redraws.
+function field(key, name, text, first, then = () => {}) {
+  const d = drafted(key); d[name] ??= first || '';
+  const box = el('textarea', {id: name, on: e => { d[name] = e.target.value; save(); then(); }});
+  box.value = d[name];
+  return el('div', {}, el('label', {for: name}, text), box);
+}
+function observeView() {
+  const o = data.observe;
+  if (!o || !o.calls.length) return [el('section', {class: 'dark glow'}, eye('Observe'), h(1, 'No AI calls ', dim('to look at')), el('p', {}, o ? o.summary : 'This audit did not check what is recorded. Ask Claude Code to do it.'))];
+  const lacks = c => Object.keys(FIELDS).filter(k => c.fields[k].state !== 'recorded'), full = o.calls.filter(c => !lacks(c).length).length;
+  const chosen = o.calls.find(c => c.id === where.call);
+  const row = c => el('tr', {class: 'go', on: () => go({tab: 'observe', call: c.id})}, el('td', {'data-l': 'AI call'}, el('button', {class: 'link'}, c.name), el('div', {class: 'soft'}, systems().find(s => s.id === c.system)?.name || '')),
+    Object.entries(FIELDS).map(([k, name]) => el('td', {'data-l': name}, el('span', {class: 'has ' + c.fields[k].state, role: 'img', 'aria-label': HAS[c.fields[k].state][1], title: HAS[c.fields[k].state][1]}, HAS[c.fields[k].state][0]))));
+  return [el('section', {class: 'dark glow'}, el('div', {class: 'lead', style: 'margin:0'}, el('div', {}, eye('Observe'), h(1, 'Could you explain ', dim('a bad answer?')), el('p', {}, o.summary)),
+      el('p', {class: 'score'}, `${full} / ${o.calls.length}`, el('small', {}, 'AI calls fully recorded')))),
+    el('section', {}, el('div', {class: 'index grid scroll'}, el('table', {}, el('thead', {}, el('tr', {}, ['AI call', ...Object.values(FIELDS)].map(x => el('th', {scope: 'col'}, x)))), el('tbody', {}, o.calls.map(row)))),
+      el('p', {class: 'soft', style: 'margin-top:10px'}, '✓ recorded for every call, ~ partly, – missing. Select a call for the details.')),
+    chosen && callBox(chosen, lacks(chosen))];
+}
+function callBox(c, lacks) {
+  const key = 'call' + c.id, d = drafted(key), f = feature(c.id), work = problem('record-' + c.id);
+  const start = main('Review its answers', () => send({feature: c.id, act: 'start', good: d.good, made: !!d.made}).then(() => error || go({tab: 'review', id: c.id})));
+  const set = () => { start.disabled = busy || !(d.good || '').trim(); };
+  const users = el('input', {type: 'checkbox', id: 'made'}); users.checked = !!d.made; users.addEventListener('change', () => { d.made = users.checked; save(); });
+  const out = el('section', {class: 'work'}, el('div', {class: 'rest'}, el('div', {class: 'card'}, eye('What is recorded'), h(2, c.name), el('p', {}, el('code', {}, `${c.file}:${c.line}`)),
+      Object.entries(FIELDS).map(([k, name]) => { const x = c.fields[k]; return el('details', {}, el('summary', {}, el('span', {class: 'has ' + x.state, 'aria-hidden': 'true'}, HAS[x.state][0]), `${name}: ${HAS[x.state][1]}`),
+        x.note && el('p', {}, x.note), x.file ? [el('p', {}, el('code', {}, `${x.file}:${x.line}`)), el('pre', {}, x.quote)] : el('p', {}, 'Nothing in the code keeps it.')); }))),
+    el('aside', {class: 'side stack', style: 'grid-row:1/3'},
+      el('div', {class: 'card'}, eye('Review'), f ? [h(3, 'Its answers are under review'), main('Go to the review', () => go({tab: 'review', id: c.id}))]
+        : [h(3, 'Read its answers and build an eval'), el('p', {}, 'Say first what a good answer is. You will judge every case by it.'), field(key, 'good', 'A good answer', '', set),
+          el('label', {class: 'check', style: 'margin-top:12px'}, users, 'It has no users yet, so invent the questions'), el('div', {class: 'do'}, start)], fails()),
+      lacks.length > 0 && el('div', {class: 'card'}, eye('Recording'), h(3, `${lacks.length} of 8 not fully recorded`), el('p', {}, 'Claude plans how to add them with the tracing you already use, or with OpenTelemetry. Nothing changes before you approve the plan.'),
+        el('div', {class: 'do'}, work && item(work).state !== 'solved' ? main(`Open problem ${work.number}`, () => go({id: work.id})) : el('button', {on: () => send({observe: c.id}).then(() => error || go({id: 'record-' + c.id}))}, 'Record what is missing')))));
+  set();
+  return out;
+}
+
+/* ---- review: one recorded answer at a time ---- */
+const percent = n => Math.round(n * 100) + '%';
+const WHY = {production: 'From production', made: 'Invented question'};
+const PLACE = {normal: 'random sample', failure: 'known failure'};
+function pickFeature(tab, title, rest) {
+  const all = data.features || [];
+  if (!all.length) return [el('section', {class: 'dark glow'}, eye(title), h(1, 'First pick ', dim('an AI feature')), el('p', {}, rest), data.observe ? main('Open Observe', () => go({tab: 'observe'})) : '')];
+  const f = feature(where.id) || all[0];
+  return {f, chips: all.length > 1 && el('div', {class: 'chips', role: 'group', 'aria-label': 'Feature', style: 'margin-bottom:16px'}, all.map(x => el('button', {'aria-pressed': String(x === f), on: () => go({tab, id: x.id})}, x.name)))};
+}
+function reviewView() {
+  const got = pickFeature('review', 'Review', 'You read its recorded answers one at a time and say if they are good. The ones you approve become the examples of an eval.');
+  if (Array.isArray(got)) return got;
+  const {f, chips} = got, act = (act, more = {}) => send({feature: f.id, act, ...more});
+  const wait = (title, text, ...rest) => [chips, el('section', {class: 'dark glow'}, eye(f.name), h(1, title), el('p', {}, text), rest), f.problem && el('section', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem))];
+  if (f.state === 'collecting') return wait('Claude is writing the export script', 'It only reads. You will see it before anything runs, and you run it yourself.');
+  if (f.state === 'stuck' || f.state === 'script') {
+    const key = `${f.id} ${f.state} ${f.since}`, s = f.script, revise = el('button', {on: () => act(f.state === 'stuck' ? 'reply' : 'revise', {note: drafted(key).note})}, 'Send to Claude');
+    const set = () => { revise.disabled = busy || !drafted(key).note.trim(); };
+    const note = noteBox(key, f.state === 'stuck' ? 'Your answer' : 'Something to change, or an error you got?', set);
+    set();
+    if (f.state === 'stuck') return [chips, el('section', {class: 'card'}, eye(f.name), h(2, 'Claude needs an answer'), el('p', {}, f.problem), note, el('div', {class: 'do'}, revise), fails())];
+    return [chips, el('section', {class: 'dark glow'}, eye(f.name), h(1, 'Run this script ', dim('yourself')), el('p', {}, 'It reads with your own access, so Claude never holds your production keys. Read it, run the command in your terminal, then come back.')),
+      el('div', {class: 'work'}, el('aside', {class: 'card side'}, eye('Your turn'), h(3, 'Run it in the project folder'), el('pre', {tabindex: 0}, s.command), el('p', {class: 'soft'}, 'On import, emails, long numbers and secrets are masked, and the raw file is deleted. The cases stay on this computer, outside git. Those older than 30 days are deleted the next time the guide is used.'),
+          el('div', {class: 'do'}, main('I ran it, import the answers', () => act('ran'), {disabled: busy})), fails(), el('hr', {style: 'border:0;border-top:1px solid var(--line);margin:18px 0'}), note, el('div', {class: 'do'}, revise)),
+        el('div', {class: 'rest', style: 'grid-row:1/3'}, el('div', {class: 'card'}, eye('The script'), h(3, s.file), el('p', {}, s.about), el('pre', {class: 'diff', tabindex: 0}, s.text))))];
+  }
+  const now = f.now, total = f.cases, n = f.examples.tuning + f.examples.test;
+  const progress = el('div', {class: 'card'}, eye('Progress'), h(3, `${f.judged} of ${total} answers judged`), el('div', {class: 'meter'}, el('span', {style: `width:${total ? f.judged / total * 100 : 0}%`})),
+    f.good_rate.total > 0 && el('p', {}, `In the random sample, ${f.good_rate.passed} of ${f.good_rate.total} are good, likely ${percent(f.good_rate.low)} to ${percent(f.good_rate.high)} of all answers.`,
+      f.good_rate.total >= 30 && ` Ten more would narrow that range by about ${Math.max(0, f.gain)} points.`),
+    el('p', {}, `${n} approved example${n === 1 ? '' : 's'}: ${f.examples.test} to test, ${f.examples.tuning} to tune.`),
+    f.again > 0 && el('p', {}, `When a case came back, you gave the same verdict ${f.same} of ${f.again} times.`),
+    f.claude.total > 0 && el('p', {}, `Claude agreed with you on ${f.claude.agree} of ${f.claude.total}.`),
+    el('details', {}, el('summary', {}, 'What a good answer is'), el('p', {class: 'case'}, f.good), field('good' + f.id, 'goodtext', 'Change it (what you judged before stays as it is)', f.good), el('div', {class: 'do', style: 'margin-bottom:12px'}, el('button', {on: () => act('good', {note: drafted('good' + f.id).goodtext})}, 'Save'))),
+    el('details', {}, el('summary', {}, 'Suggestions from Claude'), el('p', {}, 'Claude judges the cases too, and you see its verdict after giving yours. This sends the text of your cases to Anthropic.'),
+      el('div', {class: 'do', style: 'margin-bottom:12px'}, el('button', {disabled: busy || !!f.suggest, on: () => act('suggest')}, f.suggest ? 'Claude is reading the cases' : f.claude.ready ? 'Judge the new cases too' : 'Let Claude read the cases'))));
+  const enough = n > 0 && el('div', {class: 'card'}, h(3, f.examples.test < 20 ? 'Keep going' : 'Enough for a first eval'), el('p', {}, f.examples.test < 20 ? `Below about 20 test examples a score says little. You have ${f.examples.test}.` : 'More examples make the score sharper.'),
+    f.verdicts.fail < 5 && el('p', {}, `Only ${f.verdicts.fail} of them show${f.verdicts.fail === 1 ? 's' : ''} a bad answer. The grader needs bad ones to be checked against.`), el('button', {on: () => go({tab: 'evals', id: f.id})}, 'Go to the eval'));
+  const side = [progress, enough, f.problem && el('div', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem))];
+  if (!now) return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye(f.name), h(1, 'Every case ', dim('is judged')), el('p', {}, 'Get newer answers, or build the eval from the ones you approved.')), main('Get newer answers', () => act('more'))), el('div', {class: 'facts'}, side)];
+  const c = now.case, key = f.id + c.id + now.step + f.again, d = drafted(key);
+  const shown = el('div', {class: 'card'}, el('p', {}, el('span', {class: 'tag'}, WHY[c.source]), el('span', {class: 'tag'}, PLACE[c.pool]), c.date && el('span', {class: 'tag'}, c.date.slice(0, 10)), c.signals.map(s => el('span', {class: 'tag high'}, s.replaceAll('_', ' ')))),
+    eye('Question'), el('p', {class: 'case ask'}, c.input), el('div', {style: 'height:20px'}), eye('Answer'), el('p', {class: 'case', id: 'answer'}, c.output || '(empty)'),
+    c.context && el('details', {style: 'margin-top:18px'}, el('summary', {}, 'What the model was given'), el('p', {class: 'case soft'}, c.context)));
+  let box;
+  if (now.step === 'judge') {
+    const judge = verdict => act('judge', {case: c.id, verdict, note: d.note});
+    const bad = el('button', {id: 'fail', on: () => d.note.trim() ? judge('fail') : $('note').focus()}, 'Bad', el('kbd', {}, 'F'));
+    box = el('div', {class: 'card', id: 'judge'}, eye('Your verdict'), h(3, 'Is this a good answer?'), noteBox(key, 'Why? (needed for a bad one)', () => {}),
+      el('div', {class: 'do'}, main(['Good', el('kbd', {}, 'P')], () => judge('pass'), {id: 'pass', disabled: busy}), bad, el('button', {id: 'unsure', on: () => judge('unsure')}, 'Not sure', el('kbd', {}, 'U'))), fails());
+  } else {
+    const good = now.label.verdict === 'pass', clean = el('input', {type: 'checkbox', id: 'clean'}); clean.checked = !!d.clean;
+    const save1 = main('Approve as an example', () => act('example', {case: c.id, example: {input: d.input, context: d.context, output: d.output, expected: d.expected, clean: true}}));
+    const set = () => { save1.disabled = busy || !d.clean || !(d.expected || '').trim() || !(d.input || '').trim(); };
+    clean.addEventListener('change', () => { d.clean = clean.checked; save(); set(); });
+    box = el('div', {class: 'card'}, eye(good ? 'You said: good' : 'You said: bad'), now.label.note && el('p', {}, now.label.note),
+      now.suggested && el('p', {}, el('b', {}, `Claude said: ${({pass: 'good', fail: 'bad', unsure: 'not sure'})[now.suggested.verdict]}. `), now.suggested.reason),
+      h(3, 'Make it an example of the eval?'), el('div', {class: 'form'}, field(key, 'expected', 'What a good answer to this question does', '', set),
+        el('details', {}, el('summary', {}, 'Edit the texts to remove names or addresses'), el('div', {class: 'form', style: 'padding-bottom:14px'}, field(key, 'input', 'Question', c.input, set), field(key, 'output', 'Answer', c.output), field(key, 'context', 'What the model was given', c.context))),
+        el('label', {class: 'check'}, clean, 'No name or other personal data is left. This text goes into git.')),
+      el('div', {class: 'do'}, save1, el('button', {on: () => act('skip', {case: c.id})}, 'Leave it out')), fails());
+    set();
+  }
+  return [chips, el('div', {class: 'top', style: 'margin-bottom:14px'}, el('div', {}, eye('Review'), h(1, f.name))), el('div', {class: 'work'}, el('aside', {class: 'side stack'}, box, side), el('div', {class: 'rest', style: 'grid-row:1/3'}, shown))];
+}
+addEventListener('keydown', e => {
+  if (!$('judge')) return;
+  const sent = (e.ctrlKey || e.metaKey) && e.key === 'Enter';
+  if (sent && document.activeElement.id === 'note') return $('fail').click();
+  if (e.ctrlKey || e.metaKey || e.altKey || /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+  const b = $({p: 'pass', f: 'fail', u: 'unsure'}[e.key.toLowerCase()] || '');
+  if (b) { e.preventDefault(); b.click(); }
+});
+
+/* ---- evals: the app scored on the approved examples ---- */
+function evalsView() {
+  const got = pickFeature('evals', 'Evals', 'An eval runs the feature on examples you approved and shows how many answers are good.');
+  if (Array.isArray(got)) return got;
+  const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20;
+  const act = (act, more = {}) => send({feature: f.id, act, ...more});
+  const grade = run && Object.values(run.grader).reduce((a, x) => [a[0] + x.agree, a[1] + x.total], [0, 0]);
+  const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
+  const bar = (name, title, text) => { const s = run.scores?.[name]; return s && el('div', {class: 'dark'}, eye(title), el('p', {class: 'score'}, `${s.passed} of ${s.total}`, el('small', {}, 'passed')),
+    el('div', {class: 'range', role: 'img', 'aria-label': `Likely between ${percent(s.low)} and ${percent(s.high)}`}, el('span', {style: `left:${s.low * 100}%;width:${(s.high - s.low) * 100}%`}), el('b', {style: `left:${s.passed / s.total * 100}%`})), el('p', {}, `Likely ${percent(s.low)} to ${percent(s.high)}. `, s.total < 20 && 'Too few examples to trust. ', text)); };
+  return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye('Evals'), h(1, f.name), el('p', {}, f.examples.test ? `${f.examples.test} test examples approved by you${few ? '. Aim for at least 20 before trusting a score' : ''}.` : 'No test examples yet. Approve some in Review first.'),
+      f.command && !work && el('p', {class: 'soft'}, `A run calls your model once or more for each of the ${f.examples.test} test examples, which can cost money.`)), button, error && el('p', {role: 'alert'}, error)),
+    f.problem && el('section', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem)),
+    run && run.scores && el('section', {}, eye('Latest run'), h(2, run.label), el('p', {class: 'soft'}, `${new Date(run.at * 1000).toLocaleString()}, code version `, el('code', {}, run.commit)), el('div', {class: 'pair'}, bar('normal', 'Normal use', 'A random sample of what people ask.'), bar('failure', 'Known failures', 'Answers that had gone wrong. A low score here is not your overall quality.'))),
+    run && el('section', {class: 'card'}, eye('Can the score be trusted?'), h(3, `The grader agrees with you on ${grade[0]} of ${grade[1]} test examples`),
+      el('p', {}, ['pass', 'fail'].filter(k => run.grader[k]).map(k => `${k === 'pass' ? 'Good' : 'Bad'} answers: ${run.grader[k].agree} of ${run.grader[k].total}. `), !run.grader.fail && 'No bad answer is among them, so it is not known whether the grader notices one.'),
+      run.alike > 0 && run.alike >= f.examples.test / 2 && el('p', {class: 'err'}, `${run.alike} of the test examples are nearly copies of another, so this shows less than it seems.`),
+      run.disagree.length > 0 && [el('details', {}, el('summary', {}, 'Where it disagrees'), run.disagree.map(x => el('p', {class: 'case'}, x.input))), !work && el('div', {class: 'do'}, el('button', {on: () => act('grader').then(() => error || go({id: 'grader-' + f.id}))}, 'Have the grader corrected'))]),
+    run && run.scores && el('section', {}, eye('Misses'), h(2, run.results.length ? `${run.results.length} answers failed` : 'Every answer passed'), run.results.length > 0 && el('div', {class: 'acc'}, run.results.map(x => { const p = problem('miss-' + x.id); return el('details', {}, el('summary', {}, el('span', {class: 'tag ' + (x.pool === 'failure' ? 'high' : 'medium')}, PLACE[x.pool]), x.input.slice(0, 110)),
+        el('p', {}, el('b', {}, 'Expected: '), x.expected), el('p', {class: 'case'}, el('b', {}, 'Got: '), x.output), x.reason && el('p', {}, el('b', {}, 'Why it failed: '), x.reason),
+        el('div', {class: 'do', style: 'margin-bottom:14px'}, p ? el('button', {on: () => go({id: p.id})}, `Open problem ${p.number}`) : [el('button', {on: () => act('miss', {case: x.id}).then(() => error || go({id: 'miss-' + x.id}))}, 'Fix this one'), el('p', {class: 'soft', style: 'margin:0;flex:1 1 200px'}, 'Claude will read this case. It moves from the test to the tuning examples, because it cannot measure its own fix.')])); }))),
+    f.history.length > 1 && el('section', {}, eye('History'), h(2, 'Earlier runs'), el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Run', 'Normal use', 'Known failures'].map(x => el('th', {scope: 'col'}, x)))), el('tbody', {}, f.history.map((r, i) => el('tr', {}, el('td', {}, i + 1), el('td', {'data-l': 'Run'}, r.label), ['normal', 'failure'].map((k, j) => el('td', {'data-l': ['Normal use', 'Known failures'][j]}, r.scores?.[k] ? `${r.scores[k].passed} of ${r.scores[k].total}` : 'not scored')))).reverse()))),
+      el('p', {class: 'soft', style: 'margin-top:10px'}, 'When the ranges of two runs overlap widely, the difference may be chance.'))];
+}
+
+/* ---- the frame ---- */
+const TABS = {observe: ['Observe', observeView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+function tabs() {
+  const show = data.state.phase !== 'map' && (data.observe || (data.features || []).length > 0), left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
+  $('tabs').hidden = !show;
+  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).map(([k, [name]]) => [k, name])].map(([k, name]) =>
+    el('button', {'aria-current': (where.tab || '') === k && 'page', on: () => go(k ? {tab: k} : {})}, name, k === 'review' && left > 0 && el('i', {'aria-label': 'needs you'}, '●'))));
+}
+function go(to, back) {
+  where = to; error = '';
+  if (!back) { try { history.pushState(to, ''); } catch {} }
+  draw(); $('main').focus({preventScroll: true}); scrollTo(0, 0);
+}
+addEventListener('popstate', e => go(e.state || {}, true));
+async function send(answer) {
+  if (busy) return;
+  error = ''; busy = true; draw();
+  try {
+    const r = await fetch('/answer', {method: 'POST', headers: {'X-Key': KEY}, body: JSON.stringify(answer)});
+    if (!r.ok) error = (await r.json()).error || 'Your answer was not accepted.';
+  } catch { error = 'Your answer was not sent. Is Claude Code still running?'; }
+  busy = false; version = ''; await poll();
+}
+function status() {
+  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0];
+  let kind = '', text = '', to = null;
+  if (state.phase === 'map') { kind = state.waiting ? 'you' : 'busy'; text = state.waiting ? 'Your turn: check the map' : 'Claude is working: ' + (state.message || 'one moment'); }
+  else if (turn.length) { kind = 'you'; to = turn.find(f => f.id !== where.id); text = turn.length === 1 ? `Your turn on problem ${turn[0].number}: ${STATE[item(turn[0]).state][0].toLowerCase()}` : `Your turn on problems ${turn.map(f => f.number).join(', ')}`; }
+  else if ((data.features || []).some(f => ['script', 'stuck'].includes(f.state))) { kind = 'you'; text = 'Your turn in Review'; }
+  else if (first) { kind = 'busy'; text = `Problem ${first.number}: ${STATE[item(first).state][0]}`; }
+  else if ((data.features || []).some(f => f.state === 'collecting' || f.suggest || f.evaluate)) { kind = 'busy'; const f = data.features.find(f => f.state === 'collecting' || f.suggest || f.evaluate); text = f.state === 'collecting' ? 'Claude is writing the export script' : f.suggest ? 'Claude is judging the cases' : 'Claude is running the eval'; }
+  else if (state.finish) { kind = 'busy'; text = 'Claude is writing the summary'; }
+  else if (quiet > 12) text = 'Claude is not waiting for your choices. Write "continue the audit" in Claude Code.';
+  else if (where.tab === 'review' && (feature(where.id) || data.features[0])?.now) text = 'Judge one answer at a time';
+  else text = state.phase === 'done' ? 'Finished. You can still pick a problem.' : 'Pick a problem to solve';
+  $('status').className = 'status ' + kind;
+  if ($('statustext').textContent !== text) $('statustext').textContent = text;
+  $('jump').replaceChildren(...(to ? [main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));
+  document.title = (kind === 'you' ? '● Your turn: ' : '') + data.repo + ' audit';
+}
+function draw() {
+  if (!data) return;
+  $('repo').textContent = data.repo;
+  const f = where.id && problem(where.id), typing = document.activeElement?.tagName === 'TEXTAREA' && [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
+  const body = data.state.phase === 'map' ? checkMap() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : homeView();
+  const open = new Map([...document.querySelectorAll('main details > summary')].map(s => [s.textContent, s.parentNode.open]));
+  const side = document.querySelector('main .scroll')?.scrollLeft || 0;
+  $('main').replaceChildren(...body.flat(9).filter(Boolean));
+  document.querySelectorAll('main details > summary').forEach(s => { if (open.has(s.textContent)) s.parentNode.open = open.get(s.textContent); });
+  if (side) document.querySelector('main .scroll')?.scrollTo(side, 0);
+  if (typing && $(typing[0])) { $(typing[0]).focus({preventScroll: true}); $(typing[0]).setSelectionRange(typing[1], typing[2]); }
+  tabs(); status();
+}
+async function poll() {
+  try {
+    const r = await fetch('/data', {headers: {'X-Key': KEY}});
+    if (!r.ok) throw r.status;
+    const got = await r.json();
+    if (lost > 3) version = '';
+    lost = 0;
+    // Claude is away between two commands all the time; only a longer silence is worth a word.
+    const before = quiet; quiet = got.data.listening || got.data.state.phase === 'map' ? 0 : quiet + 1;
+    if (got.version === version) { if (quiet === 13 || (before > 12 && !quiet)) status(); return; }
+    version = got.version; data = got.data;
+    draw();
+  } catch (e) {
+    if (e === 403) lost = 4; else lost++;
+    if (lost > 3) { $('status').className = 'status'; $('statustext').textContent = 'The guide is closed. Ask Claude Code to open it again.'; }
+  }
+}
+try { draft = JSON.parse(sessionStorage.getItem('draft' + KEY)) || {}; } catch {}
+poll(); setInterval(poll, 1500);
+}
+</script>
+</body>
+</html>

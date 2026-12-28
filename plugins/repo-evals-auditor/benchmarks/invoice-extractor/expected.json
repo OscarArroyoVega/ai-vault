@@ -1,0 +1,5 @@
+{"planted": [
+ {"id": "eval-uses-prompt-examples", "areas": ["dataset", "eval"], "files": ["evals/run.ts", "src/examples.ts"], "about": "few.?shot|prompt|leak|same|contaminat|held"},
+ {"id": "vague-unvalidated-judge", "areas": ["eval"], "files": ["evals/run.ts"], "about": "judge|1.{0,6}10|exact"},
+ {"id": "parse-invoice-untested", "areas": ["test"], "files": ["src/extract.ts"], "about": "pars|total"}],
+ "healthy_files": ["src/currency.ts"], "max_important_extras": 3}

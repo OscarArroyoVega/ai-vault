@@ -1,0 +1,7 @@
+{
+  "name": "repo-evals",
+  "owner": { "name": "Oscar" },
+  "plugins": [
+    { "name": "repo-evals-auditor", "source": "./", "description": "Guided audit of tests, evals, datasets and feedback loops, with fixes you approve." }
+  ]
+}
