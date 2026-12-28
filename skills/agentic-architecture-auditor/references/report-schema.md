@@ -7,6 +7,7 @@ Text fields accept plain text. Wrap code identifiers in backticks to render them
 ## Contents
 
 - [Top level](#top-level)
+- [Call sites](#call-sites)
 - [Evidence](#evidence)
 - [Diagrams](#diagrams)
 - [System](#system)
@@ -27,11 +28,12 @@ Text fields accept plain text. Wrap code identifiers in backticks to render them
     "generated_at": "YYYY-MM-DD",
     "method": "Static analysis (code was read, not run)",
     "scope": "what was and was not covered",
-    "stats": {"llm_call_sites": 12, "files_with_signals": 30}
+    "stats": {"files_with_signals": 30}
   },
   "summary": "What exists, then what to fix first. At most 60 words.",
   "global": { "description": "...", "nodes": [...], "edges": [...] },
   "systems": [ ... ],
+  "call_sites": [ ... ],                        // every candidate call, checked
   "cross_cutting": [ ... ],
   "open_questions": [ ... ],
   "wrap_up": { ... }                            // required when there are systems
@@ -39,6 +41,20 @@ Text fields accept plain text. Wrap code identifiers in backticks to render them
 ```
 
 If the repository has no LLM code, use `"systems": []`, omit `global`, and explain in `summary` what was searched.
+
+## Call sites
+
+The checked list behind the "model calls" number at the top of the report. A model call is any call to a model: text generation, transcription, speech, embeddings, moderation, images.
+
+```json
+"call_sites": [
+  {"file": "services/support/agent.py", "line": 13, "system": "support-agent"},
+  {"file": "packages/shared/speech.py", "line": 76, "system": ["voice", "support-agent"]},
+  {"file": "scripts/bench.py", "line": 36, "skip": "address of a price list, not a call"}
+]
+```
+
+Give `system` (one id or several) for a real call, or `skip` with the reason it is not counted. List every entry of `call_sites` in `scan.json`, with the same `file` and `line`, plus the calls you found yourself. With `--scan`, the build fails if a candidate is missing.
 
 ## Evidence
 
@@ -49,6 +65,8 @@ Anywhere `evidence` appears it is one object or a list of:
 ```
 
 `file` is required and relative to the repo root. `lines` is a number or a range. `symbol` and `note` are optional. With `--repo`, the build fails if the file is missing or the lines are out of range.
+
+`quote` is code copied from those lines, 6 to 160 characters: `{"file": "app/agent.py", "lines": "26", "quote": "while True:"}`. Spacing and line breaks do not matter. With `--repo`, the build fails if the quote is not within 3 lines of the ones cited. It is required on at least one evidence entry of every guarantee and every high-severity issue, and optional elsewhere. Never quote a secret value; quote the part of the line before it.
 
 ## Diagrams
 
@@ -165,17 +183,28 @@ One per box in the system diagram. This is what opens when the reader clicks a b
 
 ```json
 {
-  "strengths": ["what already works and should be kept"],
   "issues": [                                  // the 3 most important, at most
     {"title": "Unbounded loop", "category": "Reliability",
      "severity": "high | medium | low",
-     "detail": "what is wrong and what it leads to", "evidence": [ ... ]}
+     "detail": "what is wrong and what it leads to",
+     "challenge": "what you checked to prove this wrong, and what you found",  // required when high
+     "evidence": [ ... ]}
+  ],
+  "guarantees": [                              // the 3 whose failure costs most, at most
+    {"claim": "One refund is sent once, even if the request is repeated",
+     "status": "holds | conditional | broken",
+     "enforced_by": "the code that makes it true, or 'nothing'",
+     "breaks_when": "the case that breaks it, or what you tried and found nothing",
+     "test": {"file": "tests/test_refunds.py", "lines": "20-31"},              // or "none found"
+     "evidence": [ {"file": "...", "lines": "...", "quote": "..."} ]}
   ],
   "minor": ["one line per smaller issue"]
 }
 ```
 
-The report shows `issues` under the diagram, most severe first. `minor` and `strengths` sit behind a + button.
+The report shows `issues` under the diagram, most severe first, then `guarantees`. `minor` sits behind a + button.
+
+Guarantee status: `holds` means you looked for a case that breaks it and found none in the code. `conditional` means it is true except in the case named in `breaks_when`. `broken` means an ordinary run can break it; list it as an issue too. `test` must cite a test that would fail if the guarantee failed.
 
 Severity: `high` can cause harm, data loss, runaway cost or wrong actions; `medium` hurts quality, cost or maintainability in normal use; `low` is polish.
 
@@ -248,7 +277,9 @@ The build fails when a field or list goes over its limit. Words are counted by s
 | component `summary` / `details` | 15 / 70 words |
 | `evaluation.issues` | 3 items; `title` 8 words, `detail` 40 words |
 | `evaluation.minor` | 5 items, 20 words each |
-| `evaluation.strengths` | 3 items, 15 words each |
+| issue `challenge` | 30 words |
+| `evaluation.guarantees` | 3 items; `claim` 20 words, `enforced_by` 20, `breaks_when` 30 |
+| `call_sites` `skip` | 12 words |
 | proposal `title` / `summary` | 10 / 40 words |
 | `pros`, `cons` | 3 items each, 15 words each |
 | `validate` | 30 words |
@@ -259,4 +290,4 @@ The build fails when a field or list goes over its limit. Words are counted by s
 | `wrap_up.also` | 4 items, 25 words each |
 | `wrap_up.not_verified` | 8 items, 10 words each |
 
-Older fields (`connections`, `flow`, proposal `changes` and `impact`) are no longer shown; the build warns if they are present.
+Older fields (`connections`, `flow`, `evaluation.strengths`, proposal `changes` and `impact`) are no longer shown; the build warns if they are present.

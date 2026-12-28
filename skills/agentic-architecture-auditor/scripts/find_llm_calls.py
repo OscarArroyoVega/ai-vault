@@ -6,6 +6,11 @@ frameworks, grouped by file and category. It finds *candidates*; it does not
 understand the code. Wrappers, config-driven agents and in-house gateways will
 be missed, so follow up by reading the code and grepping for callers.
 
+A model call is any call to a model: text generation (`llm_call`) or
+transcription, speech, embeddings, moderation and images (`model_call`).
+Comments and Python docstrings are not searched for calls, and a provider's
+address on its own is listed as `provider_url`, not as a call.
+
 Usage:
     python find_llm_calls.py <repo> [--out scan.json] [--include-tests]
                                     [--max-snippet 160] [--top 40]
@@ -17,10 +22,14 @@ redacted so that secret values are not copied into the output.
 from __future__ import annotations
 
 import argparse
+import ast
+import io
 import json
 import os
 import re
 import sys
+import tokenize
+import warnings
 from collections import Counter, defaultdict
 
 SKIP_DIRS = {
@@ -54,8 +63,11 @@ SKIP_FILES = {
     "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum",
 }
 
-# Categories whose hits make a file "AI-relevant" on their own.
-PRIMARY = ("llm_call", "agent_framework", "mcp", "sdk_import")
+# Categories that count as a call to a model.
+CALLS = ("llm_call", "model_call")
+# Categories whose hits make a file "AI-relevant" on their own. These are searched in code
+# only, not in comments or docstrings.
+PRIMARY = (*CALLS, "agent_framework", "mcp", "sdk_import", "provider_url")
 
 # (category, label, regex). Keep patterns specific: noise here costs reading time later.
 _P = [
@@ -74,7 +86,16 @@ _P = [
     ("llm_call", "Hugging Face", r"\bInferenceClient\s*\(|\bpipeline\s*\(\s*[\"']text(?:2text)?-generation|\bAutoModelForCausalLM\b|\.chat_completion\s*\("),
     ("llm_call", "DSPy", r"\bdspy\.(?:Predict|ChainOfThought|ReAct|ProgramOfThought|LM)\s*\("),
     ("llm_call", "Instructor / PydanticAI", r"\binstructor\.(?:from_\w+|patch)\s*\(|\.run_sync\s*\(|\bAgent\s*\(\s*[\"'](?:openai|anthropic|google|gemini|groq|mistral|bedrock)[:\w.-]*[\"']"),
-    ("llm_call", "Raw HTTP endpoint", r"api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|openrouter\.ai/api|api\.groq\.com|api\.mistral\.ai|api\.together\.(?:xyz|ai)|api\.deepseek\.com|api\.x\.ai|api\.cohere\.(?:ai|com)|api\.fireworks\.ai|api\.perplexity\.ai|openai\.azure\.com|localhost:11434|/v1/chat/completions|/v1/messages\b|/v1/responses\b"),
+    ("llm_call", "Raw HTTP endpoint", r"/chat/completions\b|/v1/messages\b|/v1/responses\b|:(?:streamG|g)enerateContent\b|:(?:streamR|r)awPredict\b|:11434/api/(?:chat|generate)\b|api\.cohere\.(?:ai|com)/v\d/(?:chat|generate)\b"),
+    # ---- calls to other kinds of model ----------------------------------------
+    ("model_call", "Speech to text", r"\baudio\.(?:transcriptions|translations)\.(?:with_\w+_response\.)?create\s*\(|\bexperimental_transcribe\s*\(|\bspeech_to_text\.convert\s*\(|\bwhisper\.load_model\s*\(|\bWhisperModel\s*\(|\baai\.Transcriber\s*\(|\blisten\.(?:rest|asyncrest|prerecorded|websocket|live)\b"),
+    ("model_call", "Text to speech", r"\baudio\.speech\.(?:with_\w+_response\.)?create\s*\(|\bexperimental_generateSpeech\s*\(|\btext_to_speech\.(?:convert|stream)\w*\s*\("),
+    ("model_call", "Embeddings", r"\bembeddings\.create\s*\(|\ba?embed_(?:content|documents|query)\s*\(|\bembedContent\s*\(|\bembed(?:Many)?\s*\(\s*\{|\bco\.embed\s*\("),
+    ("model_call", "Moderation", r"\bmoderations\.create\s*\("),
+    ("model_call", "Image generation", r"\bimages\.(?:generate|edit|create_variation|createVariation)\s*\(|\bmodels\.generate_?[iI]mages\s*\(|\b(?:experimental_)?generateImage\s*\("),
+    ("model_call", "Raw HTTP endpoint", r"(?:/v1|\})/(?:embeddings|moderations|audio/(?:transcriptions|translations|speech)|images/(?:generations|edits))\b|:(?:batchE|e)mbedContents?\b"),
+    # ---- a provider's address: a sign of raw HTTP use, not a call by itself ------
+    ("provider_url", "Provider address", r"api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|openrouter\.ai/api|api\.groq\.com|api\.mistral\.ai|api\.together\.(?:xyz|ai)|api\.deepseek\.com|api\.x\.ai|api\.cohere\.(?:ai|com)|api\.fireworks\.ai|api\.perplexity\.ai|openai\.azure\.com|localhost:11434"),
     # ---- SDK imports ----------------------------------------------------------
     ("sdk_import", "Python AI SDK import", r"^\s*(?:from|import)\s+(?:openai|anthropic|google\.generativeai|google\.genai|vertexai|litellm|cohere|mistralai|groq|together|ollama|replicate|langchain\w*|langgraph\w*|llama_index|haystack|instructor|pydantic_ai|dspy|semantic_kernel|autogen\w*|crewai|smolagents|agents|claude_agent_sdk|claude_code_sdk|guidance|outlines|marvin|mcp|fastmcp|google\.adk|strands|agno|phi)\b"),
     ("sdk_import", "JS/TS AI SDK import", r"(?:from|require\()\s*[\"'](?:openai|ai|ollama|@ai-sdk/[\w-]+|@anthropic-ai/[\w-]+|@google/(?:generative-ai|genai)|@google-cloud/vertexai|@aws-sdk/client-bedrock[\w-]*|@langchain/[\w-]+|langchain(?:/[\w/-]+)?|llamaindex|@mastra/[\w-]+|@openai/agents[\w/-]*|@modelcontextprotocol/[\w/-]+|cohere-ai|@mistralai/[\w-]+|groq-sdk|together-ai|replicate|@huggingface/inference)[\"']"),
@@ -100,7 +121,7 @@ _P = [
     ("prompt", "Prompt template", r"\b(?:Chat)?PromptTemplate\b|\bMessagesPlaceholder\b|\bSystemMessage(?:PromptTemplate)?\s*\(|\bhub\.pull\s*\(|\b\w*_PROMPT(?:_TEMPLATE)?\s*=\s*(?:f?[\"'`])|\bdspy\.Signature\b"),
     ("prompt", "Context management", r"\bcache_control\b|\bprompt_cache\w*\b|\btrim_messages\b|\bsummariz\w*_(?:history|messages|conversation)\b|\bcount_tokens\b|\btiktoken\b|\bmax_(?:context|input)_tokens\b|\bcontext_window\b|\bcompact(?:ion|_history|_messages)\b"),
     # ---- retrieval, memory, state --------------------------------------------------
-    ("retrieval_memory", "Embeddings", r"\bembeddings\.create\s*\(|\bembed_(?:content|documents|query)\s*\(|\b\w*Embeddings?\s*\(|\bembed(?:Many)?\s*\(\s*\{|text-embedding-[\w-]+|\bSentenceTransformer\s*\("),
+    ("retrieval_memory", "Embeddings", r"\b\w*Embeddings?\s*\(|text-embedding-[\w-]+|\bSentenceTransformer\s*\("),
     ("retrieval_memory", "Vector store", r"\b(?:pinecone|chromadb|qdrant_client|weaviate|pymilvus|lancedb|faiss|pgvector|opensearchpy|turbopuffer)\b|\b(?:Pinecone|Chroma|Qdrant|Weaviate|Milvus|FAISS|PGVector|LanceDB|ElasticsearchStore|SupabaseVectorStore|AzureAISearch|VectorStoreIndex)\b|<=>|vector_cosine_ops|\bfile_search\b"),
     ("retrieval_memory", "Retriever / rerank", r"\bas_retriever\s*\(|\bsimilarity_search\w*\s*\(|\b\w*Retriever\s*\(|\brerank\w*\s*\(|\bBM25\w*\b|\bas_query_engine\s*\("),
     ("retrieval_memory", "Memory / state / checkpoint", r"\b(?:MemorySaver|InMemorySaver|SqliteSaver|PostgresSaver|RedisSaver|checkpointer)\b|\bConversation\w*Memory\b|\bChatMessageHistory\b|\b(?:mem0|zep_cloud|letta)\b|\bprevious_response_id\b|\bthread_id\b|\bsession_id\b.*\b(?:history|messages)\b|\b(?:chat|message|conversation)_history\b"),
@@ -195,6 +216,48 @@ def notebook_lines(raw: str) -> list[str]:
     return lines
 
 
+def code_only(lines: list[str], language: str) -> list[str]:
+    """The same lines with comments and Python docstrings blanked, so that a call which is only
+    mentioned is not taken for a call. Line numbers stay the same. Other strings are kept.
+
+    Python is read with its own parser. In other languages only comments that start their line
+    are recognised: guessing where a comment starts after code would risk hiding real code.
+    """
+    out = list(lines)
+    if language == "python":
+        text = "\n".join(lines) + "\n"
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                tree = ast.parse(text)
+                comments = [t.start for t in tokenize.generate_tokens(io.StringIO(text).readline)
+                            if t.type == tokenize.COMMENT]
+        except (SyntaxError, ValueError, RecursionError, MemoryError, tokenize.TokenError):
+            pass  # not valid for this Python version: fall back to whole-line comments below
+        else:
+            for row, col in comments:
+                out[row - 1] = out[row - 1][:col]
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    for row in range(node.lineno, (node.end_lineno or node.lineno) + 1):
+                        out[row - 1] = ""
+            return out
+    if language in ("python", "notebook", "ruby", "shell", "elixir"):
+        return ["" if ln.lstrip().startswith("#") else ln for ln in out]
+    in_block = False
+    for i, line in enumerate(lines):
+        start = line.lstrip()
+        if not in_block and start.startswith(("/*", "{/*")):
+            in_block, start = True, start.split("/*", 1)[1]
+        if in_block:
+            body, closed, rest = start.partition("*/")
+            in_block = not closed
+            out[i] = rest if closed else ""
+        elif start.startswith("//") or (language == "php" and start.startswith("#") and not start.startswith("#[")):
+            out[i] = ""
+    return out
+
+
 def looks_like_prompt_file(rel: str) -> bool:
     low = rel.lower().replace("\\", "/")
     parts = low.split("/")
@@ -239,6 +302,7 @@ def scan_file(path: str, rel: str, max_snippet: int) -> dict | None:
         return None
     lines = notebook_lines(raw) if ext == ".ipynb" else raw.splitlines()
 
+    code = code_only(lines, language) if patterns is PATTERNS else lines
     hits, seen = [], set()
     secret_lines = []
     for i, line in enumerate(lines, 1):
@@ -249,7 +313,7 @@ def scan_file(path: str, rel: str, max_snippet: int) -> dict | None:
         for category, label, rx in patterns:
             if (i, category) in seen:
                 continue
-            if rx.search(line):
+            if rx.search(code[i - 1] if category in PRIMARY else line):
                 snippet, had_secret = redact(line.strip()[:max_snippet])
                 if had_secret:
                     secret_lines.append(i)
@@ -387,8 +451,8 @@ def main() -> int:
             units[unit_of(f["path"])][h["category"]] += 1
 
     call_sites = [
-        {"file": f["path"], "line": h["line"], "label": h["label"], "snippet": h["snippet"]}
-        for f in files for h in f["hits"] if h["category"] == "llm_call"
+        {"file": f["path"], "line": h["line"], "category": h["category"], "label": h["label"], "snippet": h["snippet"]}
+        for f in files for h in f["hits"] if h["category"] in CALLS
     ]
 
     result = {
@@ -397,7 +461,7 @@ def main() -> int:
         "files_walked": scanned,
         "files_with_signals": len(files),
         "category_counts": dict(cat_counts),
-        "llm_call_sites": call_sites,
+        "call_sites": call_sites,
         "units": {u: dict(c) for u, c in sorted(units.items())},
         "manifests": manifests,
         "files": sorted(files, key=lambda f: f["path"]),
@@ -424,13 +488,19 @@ def main() -> int:
             p(f"  {m['path']}: {', '.join(m['ai_dependencies'])}")
     p("\nWhere signals cluster (candidate system locations):")
     for u, c in sorted(units.items(), key=lambda kv: -sum(kv[1].values())):
-        core = ", ".join(f"{k}={v}" for k, v in c.most_common() if k in ("llm_call", "agent_framework", "tool_definition", "mcp", "prompt", "retrieval_memory"))
+        core = ", ".join(f"{k}={v}" for k, v in c.most_common() if k in (*CALLS, "agent_framework", "tool_definition", "mcp", "prompt", "retrieval_memory"))
         p(f"  {u:40} {core}")
-    p(f"\nLLM call sites ({len(call_sites)}):")
+    n_text = sum(cs["category"] == "llm_call" for cs in call_sites)
+    p(f"\nCandidate model calls ({len(call_sites)}: {n_text} text generation, {len(call_sites) - n_text} other models). Check each one in the code:")
     for cs in call_sites[:200]:
         p(f"  {cs['file']}:{cs['line']}  [{cs['label']}]  {cs['snippet'][:100]}")
     if len(call_sites) > 200:
         p(f"  ... {len(call_sites) - 200} more in the JSON output")
+    called = {cs["file"] for cs in call_sites}
+    urls = [f"{f['path']}:{h['line']}" for f in files if f["path"] not in called
+            for h in f["hits"] if h["category"] == "provider_url"]
+    if urls:
+        p(f"\nA provider's address but no call found in the file; check for raw HTTP calls: {', '.join(urls[:20])}")
     p(f"\nTop files by signal count (showing up to {args.top}):")
     ranked = sorted(files, key=lambda f: (f["relevance"] != "primary", -len(f["hits"])))
     for f in ranked[: args.top]:

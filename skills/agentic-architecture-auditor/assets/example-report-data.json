@@ -6,7 +6,6 @@
   "method": "Static analysis (code was read, not run)",
   "scope": "Whole repository, tests excluded",
   "stats": {
-   "llm_call_sites": 5,
    "files_with_signals": 5
   }
  },
@@ -493,10 +492,6 @@
     }
    ],
    "evaluation": {
-    "strengths": [
-     "An agent fits: the tools needed depend on the ticket.",
-     "Three narrow, clearly named tools."
-    ],
     "issues": [
      {
       "title": "Refunds with no guardrail",
@@ -506,9 +501,11 @@
       "evidence": [
        {
         "file": "services/support/tools.py",
-        "lines": "17-19"
+        "lines": "17-19",
+        "quote": "stripe.Refund.create("
        }
-      ]
+      ],
+      "challenge": "Looked for an ownership or amount check in the tool, the loop, the route and the prompt. None found."
      },
      {
       "title": "Unbounded loop",
@@ -518,9 +515,11 @@
       "evidence": [
        {
         "file": "services/support/agent.py",
-        "lines": "26"
+        "lines": "26",
+        "quote": "while True:"
        }
-      ]
+      ],
+      "challenge": "Looked for a step count, a timeout on the client and a request deadline. None found."
      },
      {
       "title": "Triage call adds little",
@@ -535,6 +534,36 @@
        {
         "file": "services/support/agent.py",
         "lines": "30"
+       }
+      ]
+     }
+    ],
+    "guarantees": [
+     {
+      "claim": "A refund only goes to the customer who owns the order",
+      "status": "broken",
+      "enforced_by": "Nothing.",
+      "breaks_when": "The ticket names another customer's order. The model passes any `order_id` it reads.",
+      "test": "none found",
+      "evidence": [
+       {
+        "file": "services/support/tools.py",
+        "lines": "17-19",
+        "quote": "def issue_refund(order_id"
+       }
+      ]
+     },
+     {
+      "claim": "A failed tool call is never answered as if it had worked",
+      "status": "conditional",
+      "enforced_by": "An exception in a tool ends the request with a 500.",
+      "breaks_when": "`lookup_order` returns its error as text instead of raising, so the model decides what to tell the customer.",
+      "test": "none found",
+      "evidence": [
+       {
+        "file": "services/support/tools.py",
+        "lines": "14-16",
+        "quote": "return {\"error\":"
        }
       ]
      }
@@ -857,9 +886,6 @@
     }
    ],
    "evaluation": {
-    "strengths": [
-     "A fixed workflow is the right shape here."
-    ],
     "issues": [
      {
       "title": "Same article sent twice",
@@ -894,6 +920,22 @@
        {
         "file": "services/ingest/summarize.py",
         "lines": "27"
+       }
+      ]
+     }
+    ],
+    "guarantees": [
+     {
+      "claim": "A bad model reply never replaces good stored tags",
+      "status": "conditional",
+      "enforced_by": "Invalid JSON raises before the row is saved.",
+      "breaks_when": "A reply with no JSON in it becomes an empty list, which is saved over the old tags.",
+      "test": "none found",
+      "evidence": [
+       {
+        "file": "services/ingest/summarize.py",
+        "lines": "22-23",
+        "quote": "if match else []"
        }
       ]
      }
@@ -1142,9 +1184,6 @@
     }
    ],
    "evaluation": {
-    "strengths": [
-     "Bounded loop, small model, streaming: a good fit."
-    ],
     "issues": [
      {
       "title": "API key committed in source",
@@ -1154,9 +1193,11 @@
       "evidence": [
        {
         "file": "apps/web/src/lib/assistant.ts",
-        "lines": "5"
+        "lines": "5",
+        "quote": "const openai = createOpenAI({ apiKey:"
        }
-      ]
+      ],
+      "challenge": "Checked whether it is a placeholder or a test key. It has a live key's format and is passed to the client."
      },
      {
       "title": "MCP client rebuilt per request",
@@ -1170,6 +1211,22 @@
        }
       ]
      }
+    ],
+    "guarantees": [
+     {
+      "claim": "One question can never run more than five model steps",
+      "status": "holds",
+      "enforced_by": "`maxSteps` on the `streamText` call.",
+      "breaks_when": "Nothing found. Looked for another caller and for retries that start the loop again.",
+      "test": "none found",
+      "evidence": [
+       {
+        "file": "apps/web/src/lib/assistant.ts",
+        "lines": "10-22",
+        "quote": "maxSteps: 5"
+       }
+      ]
+     }
     ]
    },
    "proposal": {
@@ -1178,6 +1235,38 @@
     "summary": "Already the simplest design that works. Fix the committed key, reuse the MCP client and drop the weather tool; none of these change its shape.",
     "priority": "P1"
    }
+  }
+ ],
+ "call_sites": [
+  {
+   "file": "services/support/agent.py",
+   "line": 13,
+   "system": "support-agent"
+  },
+  {
+   "file": "services/support/agent.py",
+   "line": 28,
+   "system": "support-agent"
+  },
+  {
+   "file": "services/ingest/summarize.py",
+   "line": 10,
+   "system": "article-summariser"
+  },
+  {
+   "file": "services/ingest/summarize.py",
+   "line": 18,
+   "system": "article-summariser"
+  },
+  {
+   "file": "apps/web/src/lib/assistant.ts",
+   "line": 10,
+   "system": "docs-assistant"
+  },
+  {
+   "file": "scripts/compare_models.py",
+   "line": 21,
+   "skip": "offline comparison script, outside the audit's scope"
   }
  ],
  "cross_cutting": [
