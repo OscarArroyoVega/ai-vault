@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Claude's side of the implementation: from the audit to tracing, datasets and evals, with the person deciding.
+
+    implement.py open <repo> [--no-browser]       start the site on the finished audit and print its address
+    implement.py questions <repo>                 show .repo-audit/implement/questions.json
+    implement.py next <repo> [--wait 540]         wait for the next job and print it as JSON
+    implement.py plan <repo>                      show .repo-audit/implement/plan.json for approval
+    implement.py show <repo>                      print the index of the plan, with the state of each check
+
+During an approved step:
+    implement.py say <repo> "<text>"              show what is being worked on now
+    implement.py run <repo> --check STEP/SUBSTEP/CHECK [--should-fail] -- <command>
+                                                  run a check and record its real result
+    implement.py built <repo> --substep STEP/SUBSTEP --summary "<text>" (--commit SHA | --no-change)
+                                                  a substep is finished
+    implement.py stuck <repo> "<question>" (--substep STEP/SUBSTEP | --step STEP)
+                                                  ask the person something before going on
+    implement.py undone <repo> --step STEP        a step was undone as asked
+    implement.py done <repo> "<text>"             close with a summary, after the last step
+
+    implement.py answer <repo> '<json>'           record what the person said in the chat
+    implement.py close <repo>                     stop the page
+
+`next` exits with 3 if nothing came within --wait seconds; run it again to keep waiting.
+The page is the one of guide.py: it listens on 127.0.0.1 only and never runs a command itself.
+"""
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from cases import Bad
+from guide import HERE, Guide, next_job, open_page, run_command
+from store import utf8
+
+
+def begin(guide: Guide, browser: bool) -> int:
+    """Open the site on an audit that is finished and whose evidence holds."""
+    if (guide.audit / "ACTIVE").is_file():
+        raise Bad("the read-only audit is still running here. Finish it first, or run audit_session.py finish if it was interrupted")
+    if not guide.file("problems").is_file():
+        if not (guide.audit / "findings.json").is_file():
+            raise Bad("there is no audit here yet. Run the audit skill first")
+        if not guide.file("state").is_file():
+            guide.reset()
+        guide.show_problems()
+    if not guide.file("observe").is_file() and (guide.audit / "observe.json").is_file():
+        guide.show_observe()
+    with guide.locked():
+        guide.plan.start()
+    code = open_page(guide, False, browser)
+    if not guide.file("observe").is_file():
+        print("Nobody checked yet what each AI call records. Do that first: step 1.5 of the audit skill.")
+    return code
+
+
+def main() -> int:
+    utf8()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", choices=["open", "questions", "next", "plan", "show", "say", "run", "built", "stuck", "undone", "done", "answer", "close"])
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("text", nargs="?", default="")
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--check", default="")
+    parser.add_argument("--substep", default="")
+    parser.add_argument("--step", default="")
+    parser.add_argument("--summary", default="")
+    parser.add_argument("--commit")
+    parser.add_argument("--no-change", action="store_true")
+    parser.add_argument("--should-fail", action="store_true")
+    parser.add_argument("--wait", type=float, default=540)
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args, command = parser.parse_args(argv[:cut]), argv[cut + 1:]
+    guide = Guide(args.repo)
+    plan = guide.plan
+    try:
+        if not guide.repo.is_dir():
+            raise Bad(f"{guide.repo} is not a folder")
+        if args.action == "open":
+            return begin(guide, not args.no_browser)
+        if args.action == "next":
+            plan.need()
+            return next_job(guide, args.wait)
+        if args.action == "show":
+            data = plan.need()
+            print(plan.index(data) if data["plan"] else f"No plan yet. The person is at: {data['phase']}.")
+            return 0
+        if args.action == "run":
+            if not command or not args.check:
+                raise Bad("run needs --check STEP/SUBSTEP/CHECK and a command after --")
+            path, _, _ = args.check.rpartition("/")
+            plan.building(path)  # before the command runs: is this step approved and under way?
+            run = run_command(guide.repo, command, "", args.should_fail, args.wait)
+            with guide.locked():
+                colour = plan.ran(args.check, run)
+            print(f"\nThe command gave {run['code']}. The check is now: {colour}.")
+            return 0 if colour == "ok" or args.should_fail and run["code"] else 1
+        if args.action == "answer":
+            guide.record(json.loads(args.text), "chat")
+            print("Recorded.")
+            return 0
+        if args.action == "close":
+            guide.file("server").unlink(missing_ok=True)
+            print("The site is closed. The plan and its answers are kept.")
+            return 0
+        if args.action in ("say", "stuck", "done") and not args.text:
+            raise Bad(f"{args.action} needs a text")
+        if args.action == "built" and bool(args.commit) == args.no_change:
+            raise Bad("built needs either --commit or --no-change")
+        change = guide.change(args.commit, args.summary, 40_000) if args.commit else None
+        with guide.locked():
+            if args.action == "questions":
+                plan.show_questions()
+            elif args.action == "plan":
+                plan.show()
+            elif args.action == "built":
+                plan.built(args.substep, args.summary, change)
+            elif args.action == "stuck":
+                plan.stuck(args.substep or args.step, args.text)
+            elif args.action == "undone":
+                plan.undone(args.step)
+            elif args.action == "done":
+                plan.close(args.text)
+            guide.update(message=args.text if args.action == "say" else "")
+        if args.action == "done":
+            subprocess.run([sys.executable, HERE / "build_report.py", guide.audit], check=True, stdout=subprocess.DEVNULL)
+        if args.action == "built":
+            left = subprocess.run(["git", "-C", guide.repo, "status", "--porcelain"], capture_output=True, text=True).stdout
+            print("Recorded." + (f" These files are changed but not committed:\n{left}" if left.strip() else ""))
+        elif args.action != "say":
+            print("Shown to the person.")
+        return 0
+    except (Bad, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

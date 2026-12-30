@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from find_llm_calls import redact, walk
+from store import utf8
 
 AREAS = {"test", "eval", "dataset", "guardrail", "observability", "feedback", "rl"}
 SEVERITIES = {"high", "medium", "low"}
@@ -95,12 +96,13 @@ def check(finding: dict, repo: Path, files: dict) -> list[str]:
 
 
 def main() -> int:
+    utf8()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("findings")
     ap.add_argument("--repo", required=True)
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
-    data = json.loads(Path(args.findings).read_text())
+    data = json.loads(Path(args.findings).read_text(encoding="utf-8"))
     findings = data if isinstance(data, list) else data["findings"]
     files = {rel: Path(path) for path, rel in walk(str(repo), include_tests=True, max_bytes=5_000_000)
              if not rel.startswith(".repo-audit/")}

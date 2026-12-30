@@ -37,7 +37,7 @@ Give each agent its own scratch folder if it needs one. Agents return JSON; you 
 ### 1. Map
 
 1. If the person did not name a folder, audit the repository they are in. Above roughly 20,000 lines of code outside tests, agree on the parts that matter most first, and list in `unknown` what was not read.
-2. `python <scripts>/audit_session.py start <repo>`, then `<guide> open <repo> --new`. Give the person the address it prints.
+2. `python <scripts>/audit_session.py start <repo>`, then `<guide> open <repo> --new`. Give the person the address it prints. If it says that a plan is being worked on, ask the person before adding `--drop-plan`.
 3. `python <scripts>/scan_repo.py <repo> --out <repo>/.repo-audit/scan.json`. These are candidates, not findings. "Mentioned in tests" only means the name appears in a test.
 4. Give the `architecture-mapper` agent the repository path and the scan path. Save its JSON to `.repo-audit/map.json`.
 5. Unless the repository calls no model, give the `observability-specialist` agent the repository, scan and map paths. Save its JSON to `.repo-audit/observe.json` and run `<guide> observe <repo>`; correct what it refuses by reopening the code.
@@ -56,7 +56,7 @@ If agents are not available, do each role yourself in the same order, reading it
 
 ### 3. Solve what the person picks
 
-Tell the person that the map of problems is ready. Then follow [references/solving.md](references/solving.md): take one job at a time from `<guide> next <repo>`, whichever problem or feature it is about, until it prints `{"do": "finish"}`. The jobs `collect`, `suggest` and `evaluate` are described in [references/evaluating.md](references/evaluating.md); read it when the first one arrives, and before fixing a problem whose id starts with `eval-`, `grader-`, `miss-` or `record-`.
+Tell the person that the map of problems is ready, and that they can solve problems one by one here, or have everything built in one guided plan, with tracing, datasets and evals, by the [implement skill](../implement/SKILL.md). If they choose the plan, go on with that skill. Otherwise follow [references/solving.md](references/solving.md): take one job at a time from `<guide> next <repo>`, whichever problem or feature it is about, until it prints `{"do": "finish"}`. The jobs `collect`, `suggest` and `evaluate` are described in [references/evaluating.md](references/evaluating.md); read it when the first one arrives, and before fixing a problem whose id starts with `eval-`, `grader-`, `miss-` or `record-`. The jobs `questions`, `write-plan`, `change-step`, `build`, `undo-step` and `close` belong to a plan of the implement skill; read that skill when one arrives.
 
 ### 4. End
 

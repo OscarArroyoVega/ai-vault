@@ -1,6 +1,6 @@
 {
   "name": "repo-evals-auditor",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "author": { "name": "Oscar" },
-  "description": "Maps a repository, finds where tests, evals, datasets and feedback loops are missing, and guides you through fixing them on a local page. Then you review recorded AI answers and turn them into an eval. Nothing changes before you approve the plan."
+  "description": "Maps a repository, finds where tests, evals, datasets and feedback loops are missing, and guides you through fixing them on a local page. A guided plan then sets up tracing with OpenTelemetry and Phoenix, builds datasets you annotate, and turns them into evals. Nothing changes before you approve it."
 }

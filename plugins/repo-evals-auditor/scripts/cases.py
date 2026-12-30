@@ -16,7 +16,6 @@ import datetime
 import hashlib
 import json
 import math
-import os
 import random
 import re
 import subprocess
@@ -27,6 +26,7 @@ from pathlib import Path
 
 from find_llm_calls import redact
 from scan_repo import similar_rows
+from store import load, read, save, write
 
 KEEP_DAYS = 30
 NORMAL, FAILURES = 40, 20  # cases kept from one import
@@ -75,14 +75,11 @@ def score(results: list) -> dict:
 
 
 def lines(path: Path) -> list:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()] if path.is_file() else []
+    return [json.loads(line) for line in load(path).split("\n") if line.strip()]
 
 
 def rewrite(path: Path, rows: list) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f"{path.name}.{os.getpid()}")
-    part.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-    os.replace(part, path)
+    save(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
 
 
 def append(path: Path, row: dict) -> None:
@@ -105,10 +102,10 @@ class Feature:
 
     @property
     def info(self) -> dict:
-        path = self.file("feature.json")
-        if not path.is_file():
+        info = read(self.file("feature.json"))
+        if info is None:
             raise Bad(f"there is no feature {self.id!r}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        return info
 
     @property
     def committed(self) -> Path:
@@ -116,11 +113,7 @@ class Feature:
 
     def update(self, **changes) -> None:
         path = self.file("feature.json")
-        data = (self.info if path.is_file() else {"id": self.id}) | changes
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_name(f"feature.{os.getpid()}")
-        part.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-        os.replace(part, path)
+        write(path, read(path, {"id": self.id}) | changes)
 
     # ---- recorded answers ------------------------------------------------------
 
@@ -150,7 +143,7 @@ class Feature:
         if not export.is_file():
             raise Bad(f"{export.name} is not there yet; run the script first")
         rows, skipped, seen = [], 0, {c["id"] for c in self.cases()} | {e["id"] for e in self.examples()}
-        for number, line in enumerate(export.read_text(encoding="utf-8").splitlines(), 1):
+        for number, line in enumerate(export.read_text(encoding="utf-8").split("\n"), 1):
             if not line.strip():
                 continue
             try:
@@ -248,6 +241,51 @@ class Feature:
 
     def examples(self) -> list:
         return lines(self.file("examples.jsonl"))
+
+    def change(self, case: str, example: dict | None, reason: str) -> None:
+        """Correct an approved example, or take it out. Its side stays, and so does the person's verdict."""
+        rows = self.examples()
+        row = next((e for e in rows if e["id"] == case), None)
+        if not row:
+            raise Bad("there is no such example")
+        if example is None:
+            if not reason:
+                raise Bad("say why this example is taken out")
+            rows.remove(row)
+        else:
+            text = {k: str(example.get(k) or "").strip() for k in (*TEXTS, "expected")}
+            if not (text["input"] and text["expected"]):
+                raise Bad("an example needs the input and what a good answer does")
+            if example.get("clean") is not True:
+                raise Bad("confirm that no personal data is left")
+            row |= text
+        rewrite(self.file("examples.jsonl"), rows)
+        # Taking out a failing test example raises the score, so the log keeps that it happened.
+        append(self.file("labels.jsonl"), {"case": case, "changed": "edited" if example else "removed", "reason": mask(reason), "at": time.time()})
+
+    def validate(self) -> list[dict]:
+        """What is wrong with the approved examples as a dataset. An error has to be corrected; a warning limits what a score means."""
+        rows, out = self.examples(), []
+        words = {e["id"]: frozenset(re.findall(r"\w+", e["input"].lower())) for e in rows}
+        sides = {s: [e for e in rows if e["split"] == s] for s in ("tuning", "test")}
+
+        def add(level: str, text: str, found: list) -> None:
+            if found:
+                out.append({"level": level, "text": text.format(n=len(found)), "cases": [e["id"] for e in found]})
+
+        add("error", "Examples without a question, or without what a good answer does: {n}", [e for e in rows if not (e["input"].strip() and e["expected"].strip())])
+        add("error", "Examples with something that looks like an email, a long number or a secret: {n}", [e for e in rows if any(mask(e.get(k) or "") != (e.get(k) or "") for k in (*TEXTS, "expected"))])
+        add("error", "Test examples whose question is also, or almost, a tuning example: {n}. They cannot measure what was tuned on them",
+            [e for e in sides["test"] if similar_rows([words[e["id"]]], [words[t["id"]] for t in sides["tuning"]])])
+        add("warning", "Test examples that are nearly copies of another one, and so count double: {n}",
+            [e for e in sides["test"] if similar_rows([words[e["id"]]], [words[t["id"]] for t in sides["test"] if t is not e])])
+        if 0 < len(sides["test"]) < 20:
+            out.append({"level": "warning", "text": f"Test examples: {len(sides['test'])}. Below about 20 a score says little", "cases": []})
+        if sides["test"] and (bad := sum(e["verdict"] == "fail" for e in sides["test"])) < 5:
+            out.append({"level": "warning", "text": f"Test examples that show a bad answer: {bad}. The grader needs at least 5 to be checked against", "cases": []})
+        if made := [e for e in rows if e["source"] == "made"]:
+            out.append({"level": "warning", "text": f"Invented questions: {len(made)} of {len(rows)}. Replace them with real ones when there are users", "cases": []})
+        return out
 
     def spend(self, case: str) -> dict:
         """A test example that somebody will now fix by looking at it cannot measure that fix."""
@@ -356,7 +394,9 @@ class Feature:
             "verdicts": {v: sum(e["verdict"] == v and e["split"] == "test" for e in examples) for v in ("pass", "fail")},
             "runs": [r | {"results": [x | texts[x["id"]] for x in r["results"] if not x["passed"] and x["id"] in texts],
                           "disagree": [texts[i] | {"id": i} for i in r["disagree"] if i in texts]} for r in runs[-1:]],
-            "history": [{k: r.get(k) for k in ("label", "at", "commit", "scores")} for r in runs[-12:]]}
+            "history": [{k: r.get(k) for k in ("label", "at", "commit", "scores")} for r in runs[-12:]],
+            "approved": [{k: e.get(k) for k in ("id", *TEXTS, "expected", "verdict", "why", "split", "pool", "source", "approved")} for e in examples], "report": self.validate(),
+            "removed": sum(x.get("changed") == "removed" for x in labels)}
 
 
 def features(repo: Path) -> list[Feature]:

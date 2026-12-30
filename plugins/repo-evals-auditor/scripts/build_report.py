@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+from store import utf8
+
 ORDER = {"high": 0, "medium": 1, "low": 2}
 AREA = {"test": "Test", "eval": "Eval", "dataset": "Dataset", "guardrail": "Guardrail",
         "observability": "Tracing", "feedback": "Feedback", "rl": "RL and tuning"}
@@ -29,23 +31,24 @@ def files(system: dict) -> str:
 
 def state(item: dict) -> str:
     if item["state"] == "solved":
-        return f"solved in commit {item['change']['commit'][:10]}"
+        return f"solved in commit {item['change']['commit'][:10]}" if item.get("change") else "solved"
     if item["state"] == "no":
         return f"not a problem, the owner said: {item['note']}"
-    return {"open": "to decide", "later": "left for later"}.get(item["state"], "in progress")
+    return {"open": "to decide", "later": "left for later", "planned": "in the implementation plan"}.get(item["state"], "in progress")
 
 
 def main() -> int:
+    utf8()
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     folder = Path(sys.argv[1])
-    data = json.loads((folder / "map.json").read_text())
-    findings = sorted(json.loads((folder / "findings.json").read_text())["findings"], key=lambda f: ORDER[f["severity"]])
+    data = json.loads((folder / "map.json").read_text(encoding="utf-8"))
+    findings = sorted(json.loads((folder / "findings.json").read_text(encoding="utf-8"))["findings"], key=lambda f: ORDER[f["severity"]])
     # Once the person works on the guide, it holds the states and the problems that came up later.
-    items = json.loads((folder / "guide/items.json").read_text()) if (folder / "guide/items.json").is_file() else {}
+    items = json.loads((folder / "guide/items.json").read_text(encoding="utf-8")) if (folder / "guide/items.json").is_file() else {}
     if items:
-        findings = json.loads((folder / "guide/problems.json").read_text())["findings"]
+        findings = json.loads((folder / "guide/problems.json").read_text(encoding="utf-8"))["findings"]
     systems = data["systems"]
     number = {s["id"]: f"n{i}" for i, s in enumerate(systems)}
 
@@ -80,10 +83,10 @@ def main() -> int:
     if data.get("unknown"):
         out += ["", "## Not verified", ""] + [f"- {u}" for u in data["unknown"]]
     reviews = folder / "reviews.json"
-    dropped = [r for r in json.loads(reviews.read_text())["reviews"] if r["verdict"] == "refute"] if reviews.is_file() else []
+    dropped = [r for r in json.loads(reviews.read_text(encoding="utf-8"))["reviews"] if r["verdict"] == "refute"] if reviews.is_file() else []
     if dropped:
         out += ["", "## Considered and dropped", ""] + [f"- {r['id']}: {r['reason']}" for r in dropped]
-    (folder / "report.md").write_text("\n".join(out) + "\n")
+    (folder / "report.md").write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"Wrote {folder / 'report.md'}: {len(important)} high or medium, {len(findings) - len(important)} low")
     return 0
 

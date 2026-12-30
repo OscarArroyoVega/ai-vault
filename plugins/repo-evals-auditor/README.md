@@ -25,9 +25,21 @@ Three more places sit beside the map:
 
 To go straight to these for one feature, run `/repo-evals-auditor:evaluate`.
 
+### Build it all with one plan
+
+After an audit, `/repo-evals-auditor:implement` turns it into working tracing, datasets and evals. The same page now keeps your plan in a column on the left: empty at first, then steps, substeps and checks that turn green as the work is done. Beside it are three tabs:
+
+- **Audit**: the summary, the diagram, the problems and what each AI call records.
+- **Plan**: you choose what to solve and answer a few questions, one at a time. Claude writes the plan and you approve it. Then it goes step by step: each step says what it installs, runs and changes, and waits for you to start it. At the end of a step you see the changes and the results, and keep it, ask for changes or undo it.
+- **Data**: you annotate answers, correct examples, see what is wrong with the dataset, and see the score.
+
+The first step is the setup: OpenTelemetry, and [Arize Phoenix](https://arize.com/docs/phoenix) to look at the recorded calls, in Docker or as a local program, as you choose. You can also keep the tracing you have, or use a Phoenix that already runs. A check turns green only when a command really gave the right result, when you ticked it, or when your own data reached the number. The plan is also a list in `.repo-audit/plan.md`.
+
+It does not yet add new user answers to a dataset by itself, or compare prompts and models.
+
 Several problems can be under way at once; Claude takes them one after the other. The state label says who has the next move: To decide, Claude is planning, Approve the plan, Claude is fixing, Question for you, Review the fix, Solved, Later or Not a problem.
 
-Fixes go to a new branch, one commit each. Nothing is pushed or merged. You can also answer in the chat, for example when Claude Code runs on another machine. If Claude Code was closed, write "continue the audit". The ranked report is written to `.repo-audit/report.md`, which git ignores. [Example report](examples/support-bot-report.md).
+Fixes go to a new branch, one commit each. Nothing is pushed or merged. You can also answer in the chat, for example when Claude Code runs on another machine. If Claude Code was closed, write "continue the audit", or "continue the plan". The ranked report is written to `.repo-audit/report.md`, which git ignores. [Example report](examples/support-bot-report.md).
 
 ## How it works
 
@@ -38,6 +50,8 @@ Fixes go to a new branch, one commit each. Nothing is pushed or merged. You can 
 5. `guide.py` shows the page and hands Claude one job at a time. It refuses findings that fail the evidence check, a fix whose plan you did not approve, and any step out of order. It warns you when a fix touched a file the plan did not name. Diffs come from git, and check results from the commands it ran.
 
 The page runs on your computer only (`127.0.0.1`), needs the key in its address, and loads nothing from the internet. It stops after 12 hours unused.
+
+`plan.py` keeps the plan in the same way: it refuses a plan with a gap, such as a problem without a step, an install without a version or outside the setup, and any work in a step you did not start. `phoenix.py` checks that calls really arrive in Phoenix, and prints which fields they have, never the texts.
 
 While the audit part runs, a hook blocks file edits outside `.repo-audit/`. Shell commands are not blocked, so the audit also compares every file before and after and reports any change. If an audit is interrupted, run `python scripts/audit_session.py finish <repo>`; the block also expires after three hours. After that, keeping to the approved plan is an instruction to Claude, not a technical barrier, so do review each diff.
 

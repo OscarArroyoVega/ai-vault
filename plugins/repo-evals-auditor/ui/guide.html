@@ -170,13 +170,14 @@ td,td:first-child,td:last-child,td:nth-child(2){border:0;padding:3px 0;width:aut
 .top{gap:12px}.top>.num{min-width:34px;height:34px;font-size:15px;border-radius:9px}.card,.pair .dark{padding:17px}section{margin-bottom:40px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
+<link rel="stylesheet" href="plan.css">
 </head>
 <body>
 <header class="wrap"><div class="bar"><p class="repo" id="repo">Repo audit</p>
 <p class="status busy" id="status" role="status"><span class="dot"></span><span id="statustext">Connecting</span></p><nav id="tabs" class="tabs" aria-label="Places" hidden></nav><span id="jump"></span></div></header>
-<main class="wrap" id="main" tabindex="-1"></main>
+<div class="shell"><nav id="plan" aria-label="The plan" hidden></nav><main class="wrap" id="main" tabindex="-1"></main></div>
+<script src="plan.js"></script>
 <script>
-{
 const KEY = location.hash.slice(1), NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
 const AREAS = {
@@ -193,9 +194,9 @@ const STATE = {
   open: ['To decide', '', 0], later: ['Later', 'off', 0], no: ['Not a problem', 'off', 0],
   planning: ['Claude is planning', 'busy', 1], approve: ['Approve the plan', 'you', 1],
   fixing: ['Claude is fixing', 'busy', 2], undoing: ['Being undone', 'busy', 2], stuck: ['Question for you', 'you', 2],
-  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4]};
+  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4], planned: ['In the plan', '', 1]};
 const GROUPS = {all: ['All', () => true], you: ['Needs you', s => STATE[s][1] === 'you'], open: ['To decide', s => s === 'open'],
-  busy: ['In progress', s => STATE[s][1] === 'busy'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', s => s === 'later' || s === 'no']};
+  busy: ['In progress', s => STATE[s][1] === 'busy'], planned: ['In the plan', s => s === 'planned'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', s => s === 'later' || s === 'no']};
 const KIND = {code: 'code', model: 'uses a model', mixed: 'code and model', evaluation: 'measures quality', training: 'trains or tunes'};
 let data = null, version = '', where = {}, draft = {}, lost = 0, error = '', quiet = 0, busy = false;
 let group = 'all', area = '', picked = null; // the filters of the index, and the system selected on the map
@@ -365,11 +366,11 @@ function homeView() {
     el('td', {'data-l': 'Fix'}, f.fix || f.action.split(/(?<=[.!?])\s/)[0]), el('td', {'data-l': 'Priority'}, LEVEL[f.severity][0], el('div', {class: 'soft'}, LEVEL[f.severity][1])), el('td', {}, label(f)));
   return [el('section', {class: 'dark glow'},
       el('div', {class: 'lead'}, el('div', {}, eye('Map of problems'), left.length ? h(1, `${left.length} problem${left.length === 1 ? '' : 's'} `, dim(`to solve in ${data.repo}`)) : h(1, 'Every problem ', dim('has been dealt with')),
-          el('p', {}, data.state.phase === 'done' && data.state.message || 'Pick any number, on the map or in the index below, and solve it on its own.')),
+          el('p', {}, building() ? data.map.summary : data.state.phase === 'done' && data.state.message || 'Pick any number, on the map or in the index below, and solve it on its own.')),
         el('div', {}, el('p', {class: 'score'}, `${solved} / ${all.length}`, el('small', {}, 'solved')), el('div', {class: 'tiles', role: 'group', 'aria-label': 'All problems'}, all.map(tile)))),
       el('div', {class: 'mapcols'}, el('div', {}, diagram(picked, pickSystem),
           lost.length > 0 && el('p', {}, 'Not on the map: ', lost.map(f => [tile(f), ' ']))),
-        el('div', {class: 'stack'}, s ? systemBox(s) : first && el('div', {class: 'card'}, eye(start ? 'Start here' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
+        el('div', {class: 'stack'}, s ? systemBox(s) : first && !building() && el('div', {class: 'card'}, eye(start ? 'Start here' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
             main(`${start ? 'Open' : STATE[item(first).state][0] + ', no.'} ${start ? 'problem ' : ''}${first.number}`, () => go({id: first.id}))),
           el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see only its problems.'),
           el('ul', {class: 'legend'}, Object.entries(LEVEL).map(([k, [name]]) => el('li', {}, el('span', {class: 'num ' + k}), `${name} priority, ${all.filter(f => f.severity === k).length}`)),
@@ -383,7 +384,7 @@ function homeView() {
       area && el('p', {class: 'soft'}, AREAS[area][1]),
       shown.length ? el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Problem', 'Suggested fix', 'Priority', 'State'].map(t => el('th', {scope: 'col'}, t)))), el('tbody', {}, shown.map(row)))) : el('p', {}, 'No problem matches these filters.')),
     extras(),
-    data.state.phase !== 'done' && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'Done for now?'), el('p', {}, 'Claude writes a summary. Whatever is still open stays in the report.')),
+    data.state.phase !== 'done' && !building() && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'Done for now?'), el('p', {}, 'Claude writes a summary. Whatever is still open stays in the report.'), el('p', {class: 'soft'}, 'To solve them together, with tracing, datasets and evals in one guided plan, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code.')),
       main(data.state.finish ? 'Claude is writing the summary' : 'Finish the audit', () => send({finish: true}), {disabled: busy || data.state.finish || queue().length > 0}), error && el('p', {role: 'alert'}, error))];
 }
 const list = (title, items) => (items || []).length > 0 && el('details', {}, el('summary', {}, title), el('ul', {}, items.map(x => el('li', {}, x))));
@@ -410,11 +411,13 @@ const checks = runs => (runs || []).length ? runs.map(r => el('details', {}, el(
   : el('p', {}, 'No check was recorded for this fix.');
 const changeBox = (c, runs) => c && [el('p', {}, c.summary), c.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + c.unplanned.join(', ')), h(3, 'Checks'), checks(runs),
   el('details', {open: true}, el('summary', {}, 'What changed'), el('p', {class: 'soft'}, 'From git, commit ', el('code', {}, c.commit.slice(0, 10))),
-    el('pre', {class: 'diff', tabindex: 0}, c.diff.split('\n').map(l => el('span', {class: /^(diff|index|---|\+\+\+|@@|new file|deleted)/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''}, l || ' '))),
+    el('pre', {class: 'diff', tabindex: 0}, diffLines(c.diff)),
     c.cut && el('p', {}, 'The rest is too long to show. See it with git show.'))];
+function diffLines(diff) { return diff.split('\n').map(l => el('span', {class: /^(diff|index|---|\+\+\+|@@|new file|deleted)/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''}, l || ' ')); }
 
 // What the person can do in the problem's present state. The server checks every action again.
 function panel(f) {
+  if (building() && ['open', 'later', 'no', 'planned'].includes(item(f).state)) return planPanel(f);
   const it = item(f), key = `${f.id} ${it.state} ${it.since || 0}`, d = drafted(key), needs = [];
   const act = (text, act, {main: first, note, off} = {}) => {
     const click = () => send({finding: f.id, act, seen: it.state, note: d.note, option: d.option});
@@ -469,9 +472,9 @@ const fails = () => error && el('p', {class: 'err', role: 'alert'}, error);
 // A text box that keeps what was typed while the page redraws.
 function field(key, name, text, first, then = () => {}) {
   const d = drafted(key); d[name] ??= first || '';
-  const box = el('textarea', {id: name, on: e => { d[name] = e.target.value; save(); then(); }});
+  const id = key + ' ' + name, box = el('textarea', {id, on: e => { d[name] = e.target.value; save(); then(); }});
   box.value = d[name];
-  return el('div', {}, el('label', {for: name}, text), box);
+  return el('div', {}, el('label', {for: id}, text), box);
 }
 function observeView() {
   const o = data.observe;
@@ -494,7 +497,7 @@ function callBox(c, lacks) {
   const out = el('section', {class: 'work'}, el('div', {class: 'rest'}, el('div', {class: 'card'}, eye('What is recorded'), h(2, c.name), el('p', {}, el('code', {}, `${c.file}:${c.line}`)),
       Object.entries(FIELDS).map(([k, name]) => { const x = c.fields[k]; return el('details', {}, el('summary', {}, el('span', {class: 'has ' + x.state, 'aria-hidden': 'true'}, HAS[x.state][0]), `${name}: ${HAS[x.state][1]}`),
         x.note && el('p', {}, x.note), x.file ? [el('p', {}, el('code', {}, `${x.file}:${x.line}`)), el('pre', {}, x.quote)] : el('p', {}, 'Nothing in the code keeps it.')); }))),
-    el('aside', {class: 'side stack', style: 'grid-row:1/3'},
+    building() ? el('aside', {class: 'card side'}, eye('In the plan'), h(3, data.plan.calls.includes(c.id) ? 'This call is part of your plan' : 'This call is not in your plan'), el('p', {}, 'The plan adds what is missing here, and builds its dataset and its eval.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))) : el('aside', {class: 'side stack', style: 'grid-row:1/3'},
       el('div', {class: 'card'}, eye('Review'), f ? [h(3, 'Its answers are under review'), main('Go to the review', () => go({tab: 'review', id: c.id}))]
         : [h(3, 'Read its answers and build an eval'), el('p', {}, 'Say first what a good answer is. You will judge every case by it.'), field(key, 'good', 'A good answer', '', set),
           el('label', {class: 'check', style: 'margin-top:12px'}, users, 'It has no users yet, so invent the questions'), el('div', {class: 'do'}, start)], fails()),
@@ -512,7 +515,7 @@ function pickFeature(tab, title, rest) {
   const all = data.features || [];
   if (!all.length) return [el('section', {class: 'dark glow'}, eye(title), h(1, 'First pick ', dim('an AI feature')), el('p', {}, rest), data.observe ? main('Open Observe', () => go({tab: 'observe'})) : '')];
   const f = feature(where.id) || all[0];
-  return {f, chips: all.length > 1 && el('div', {class: 'chips', role: 'group', 'aria-label': 'Feature', style: 'margin-bottom:16px'}, all.map(x => el('button', {'aria-pressed': String(x === f), on: () => go({tab, id: x.id})}, x.name)))};
+  return {f, chips: all.length > 1 && !building() && el('div', {class: 'chips', role: 'group', 'aria-label': 'Feature', style: 'margin-bottom:16px'}, all.map(x => el('button', {'aria-pressed': String(x === f), on: () => go({tab, id: x.id})}, x.name)))};
 }
 function reviewView() {
   const got = pickFeature('review', 'Review', 'You read its recorded answers one at a time and say if they are good. The ones you approve become the examples of an eval.');
@@ -586,7 +589,7 @@ function evalsView() {
   const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20;
   const act = (act, more = {}) => send({feature: f.id, act, ...more});
   const grade = run && Object.values(run.grader).reduce((a, x) => [a[0] + x.agree, a[1] + x.total], [0, 0]);
-  const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
+  const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : building() && !f.command ? main('The plan builds this eval', () => go({tab: 'plan'})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
   const bar = (name, title, text) => { const s = run.scores?.[name]; return s && el('div', {class: 'dark'}, eye(title), el('p', {class: 'score'}, `${s.passed} of ${s.total}`, el('small', {}, 'passed')),
     el('div', {class: 'range', role: 'img', 'aria-label': `Likely between ${percent(s.low)} and ${percent(s.high)}`}, el('span', {style: `left:${s.low * 100}%;width:${(s.high - s.low) * 100}%`}), el('b', {style: `left:${s.passed / s.total * 100}%`})), el('p', {}, `Likely ${percent(s.low)} to ${percent(s.high)}. `, s.total < 20 && 'Too few examples to trust. ', text)); };
   return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye('Evals'), h(1, f.name), el('p', {}, f.examples.test ? `${f.examples.test} test examples approved by you${few ? '. Aim for at least 20 before trusting a score' : ''}.` : 'No test examples yet. Approve some in Review first.'),
@@ -607,6 +610,7 @@ function evalsView() {
 /* ---- the frame ---- */
 const TABS = {observe: ['Observe', observeView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
 function tabs() {
+  if (building()) return planTabs();
   const show = data.state.phase !== 'map' && (data.observe || (data.features || []).length > 0), left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
   $('tabs').hidden = !show;
   if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).map(([k, [name]]) => [k, name])].map(([k, name]) =>
@@ -630,7 +634,8 @@ async function send(answer) {
 function status() {
   const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0];
   let kind = '', text = '', to = null;
-  if (state.phase === 'map') { kind = state.waiting ? 'you' : 'busy'; text = state.waiting ? 'Your turn: check the map' : 'Claude is working: ' + (state.message || 'one moment'); }
+  if (building() && !turn.length) { [kind, text, to] = planStatus(); if (to && (to.tab === where.tab || to.tab === place() || place() === 'data' && to.id === where.id || place() === 'audit' && to.tab === 'plan')) to = null; }
+  else if (state.phase === 'map') { kind = state.waiting ? 'you' : 'busy'; text = state.waiting ? 'Your turn: check the map' : 'Claude is working: ' + (state.message || 'one moment'); }
   else if (turn.length) { kind = 'you'; to = turn.find(f => f.id !== where.id); text = turn.length === 1 ? `Your turn on problem ${turn[0].number}: ${STATE[item(turn[0]).state][0].toLowerCase()}` : `Your turn on problems ${turn.map(f => f.number).join(', ')}`; }
   else if ((data.features || []).some(f => ['script', 'stuck'].includes(f.state))) { kind = 'you'; text = 'Your turn in Review'; }
   else if (first) { kind = 'busy'; text = `Problem ${first.number}: ${STATE[item(first).state][0]}`; }
@@ -641,18 +646,22 @@ function status() {
   else text = state.phase === 'done' ? 'Finished. You can still pick a problem.' : 'Pick a problem to solve';
   $('status').className = 'status ' + kind;
   if ($('statustext').textContent !== text) $('statustext').textContent = text;
-  $('jump').replaceChildren(...(to ? [main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));
+  $('jump').replaceChildren(...(to ? [to.tab ? main('Go there', () => go(to)) : main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));
   document.title = (kind === 'you' ? '● Your turn: ' : '') + data.repo + ' audit';
 }
 function draw() {
   if (!data) return;
   $('repo').textContent = data.repo;
   const f = where.id && problem(where.id), typing = document.activeElement?.tagName === 'TEXTAREA' && [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
-  const body = data.state.phase === 'map' ? checkMap() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : homeView();
-  const open = new Map([...document.querySelectorAll('main details > summary')].map(s => [s.textContent, s.parentNode.open]));
+  const body = data.state.phase === 'map' ? checkMap() : building() ? planBody() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : homeView();
+  // Parts that were unfolded stay so. Several can have the same words, so their order counts too.
+  const folds = () => { const n = {}; return [...document.querySelectorAll('main details > summary')].map(s => [s.textContent + (n[s.textContent] = (n[s.textContent] || 0) + 1), s.parentNode]); };
+  const open = new Map(folds().map(([k, d]) => [k, d.open])), column = $('plan').scrollTop;
   const side = document.querySelector('main .scroll')?.scrollLeft || 0;
   $('main').replaceChildren(...body.flat(9).filter(Boolean));
-  document.querySelectorAll('main details > summary').forEach(s => { if (open.has(s.textContent)) s.parentNode.open = open.get(s.textContent); });
+  folds().forEach(([k, d]) => { if (open.has(k)) d.open = open.get(k); });
+  document.body.classList.toggle('building', building()); $('plan').hidden = !building();
+  if (building()) { $('plan').replaceChildren(...planColumn().flat(9).filter(Boolean)); $('plan').scrollTop = column; }
   if (side) document.querySelector('main .scroll')?.scrollTo(side, 0);
   if (typing && $(typing[0])) { $(typing[0]).focus({preventScroll: true}); $(typing[0]).setSelectionRange(typing[1], typing[2]); }
   tabs(); status();
@@ -676,7 +685,6 @@ async function poll() {
 }
 try { draft = JSON.parse(sessionStorage.getItem('draft' + KEY)) || {}; } catch {}
 poll(); setInterval(poll, 1500);
-}
 </script>
 </body>
 </html>
