@@ -1,5 +1,13 @@
 # Questions and plan
 
+## What belongs in the plan
+
+The plan adds tracing, tests, datasets and evals. It does not change what the software does. The reason is also practical: a fix made before there is a score can never be shown to have helped.
+
+The `scope` of a job has the gaps to close. `show with a test, do not fix` has problems of the software for which the person wants a test: it shows the problem today and is marked as expected to fail, so that the suite stays green and the mark has to go once somebody fixes it.
+
+An older audit may have filed broken behaviour under `test`. Before the questions, and before you rewrite a draft that was made with an older version, look at each gap in `.repo-audit/findings.json`: if closing it would change what users get, change its `area` to `bug`, `guardrail` or `other`. Then run `<guide> problems <repo>` and say in the chat which ones you moved to the improvement report.
+
 ## Questions
 
 Ask only what the code, the audit and good practice cannot settle: usually 3 to 6 questions. Before writing them, read how the project runs (package manager, test command, Docker files, CI, deployment, contribution rules), what tracing it already has (`.repo-audit/observe.json`), and run `<phoenix> facts`.
@@ -22,13 +30,13 @@ Two questions are standard. Ask them, or say under `skipped` why not:
 - `viewer`: Phoenix in Docker, as a local program, or, if `facts` found one, the Phoenix that already runs. Offer only what can work here: Docker only if it is running, and with the free port that `facts` gives. If the project already has a tracing tool, keep that one and give this as the reason for skipping.
 - `texts`: whether questions and answers are recorded in full, hidden, or masked, and for how long. Say plainly that no dataset can be made from hidden texts. Name the personal data that you saw in the code.
 
-Others that often matter: where the first examples come from (real records, or invented because there are no users), who may be a paid judge and what it costs, whether evals run in CI, which team rule applies. The options the audit offers for a problem (`choice`) are asked by the page itself; do not repeat them.
+Others that often matter: where the first examples come from (real records, or invented because there are no users), who may be a paid judge and what it costs, whether evals run in CI, which team rule applies. The options the audit offers for a gap (`choice`) are asked by the page itself; do not repeat them. Do not ask how a bug should be fixed: that decision is written in the improvement report.
 
 If the answers raise a new question, write only the new ones and run `questions` again during `write-plan`. The earlier answers stay. Do this at most once.
 
 ## The plan
 
-The job `write-plan` gives the `scope` (problems), the `calls` (AI calls to get tracing, a dataset and an eval), the `answers` and a `note`. Read the code each substep touches first. Look up the current version of every package you name; do not rely on memory. Save `.repo-audit/implement/plan.json`, then `<implement> plan <repo>` checks it and shows it as a draft:
+The job `write-plan` gives the `scope` (gaps), the problems to `show with a test`, the `calls` (AI calls to get tracing, a dataset and an eval), the `answers` and a `note`. Read the code each substep touches first. Look up the current version of every package you name; do not rely on memory. Save `.repo-audit/implement/plan.json`, then `<implement> plan <repo>` checks it and shows it as a draft:
 
 ```json
 {"summary": "What the person has at the end, in two or three sentences.",
@@ -37,7 +45,8 @@ The job `write-plan` gives the `scope` (problems), the `calls` (AI calls to get 
    "substeps": [{"id": "tracing", "title": "Record the AI calls", "who": "claude",
      "what": "What will be done, in plain words, with anything the person might not expect.",
      "installs": ["arize-phoenix-otel==0.0.0"], "undo": "How to remove what it installs or starts.",
-     "commands": ["what it runs outside the tests"], "files": ["app/tracing.py"],
+     "commands": ["what it runs outside the tests"], "files": ["app/tracing.py", "app/main.py"],
+     "app": {"app/main.py": "Starts the recording once. Answers stay the same, also when Phoenix is off."},
      "feature": "support-answer", "findings": ["no-tracing"],
      "checks": [{"id": "arrives", "label": "A test call arrives with question, answer and model", "by": "command"}]}]}],
  "left_out": {"<problem or call id>": "Why it is not in the plan"}}
@@ -48,19 +57,20 @@ The job `write-plan` gives the `scope` (problems), the `calls` (AI calls to get 
   `good` (a good answer is described), `judged` (n), `examples` (n test examples), `bad` (n test examples of bad answers), `valid` (no errors in the dataset), `grader` (percent agreement with the person), `scored` (the eval ran).
 - Labels are read by the person: write what is true, not what is run. "Phoenix answers", not "curl returns 200".
 - `files` lists every file you expect to touch. The page points out any other.
+- `app` names the files of the software among them, each with the reason why its users notice nothing. Recording the AI call is the only good reason, with the least lines that do it. Files that the plan itself creates, tests, evals, documents and tool settings do not need it. If recording makes a text on the page untrue, such as "we store nothing", ask the person in a question whether that text may change.
 - Every install belongs to the setup step, with its exact version, so that it is approved once. Think ahead: the eval's packages too.
-- Every problem in the scope is in one or more `findings`, or in `left_out` with an honest reason. A paid call, a migration or production access is named in `what`.
+- Every gap and every problem to show is in one or more `findings`, or in `left_out` with an honest reason. A paid call, a migration or production access is named in `what`.
 
 ### Steps to choose from
 
-Setup comes first. Leave out what this repository does not need; 4 to 7 steps are usual.
+Setup comes first. Leave out what this repository does not need. Aim for 4 to 6 steps and about 20 checks, which can be finished in a few sittings; the script refuses more than 8 steps or 35 checks. Start with one AI call. What does not fit goes to `left_out`, "for a next plan".
 
 1. **Setup**: Phoenix or the tool they have, the tracing packages, the packages of the eval, then one test call that arrives, and the person looking at it.
 2. **Recording**: the fields the audit found missing on the chosen calls, such as prompt version, request ID and errors. Join it with the setup if it is one small change.
-3. **Fixes**: the serious problems, with a test that fails first. One substep for each problem.
+3. **Tests**: the missing tests of code that works, and the tests that show a problem without fixing it. Join them in few substeps.
 4. **Dataset**, one step for each chosen call: describe a good answer (`you`, check `good`), judge answers and approve examples (`you`, checks `judged`, `examples`, `bad`, `valid`). Aim for 20 test examples; use fewer only if the person said so, and say in the goal what a smaller number can show.
-5. **Eval**, one step for each call: build it and check the grader against the person (`grader`, at least 90), then the first score (`scored`) if they approved its cost.
-6. **Feedback**: the other problems, such as joining user feedback to the recorded call.
-7. **Handover**: a short page in the repository on how to start Phoenix, read a trace, add examples and run the eval, with every command in it tried. If they want it, the tests in CI.
+5. **Eval**, one step for each call: build it and check the grader against the person (`grader`, at least 90), then the first score (`scored`) if they approved its cost. This is the score of the software as it is today, before anybody fixes anything: later fixes are compared with it.
+6. **Feedback**: storing the user feedback that exists together with the recorded call it is about.
+7. **Handover**: a short page in the repository on how to start Phoenix, read a trace, add examples and run the eval, with every command in it tried, and on how to use the improvement report: fix one thing, remove the mark of its test, run the eval again. If they want it, the tests in CI.
 
 `change-step` works the same way: change that step in `plan.json`, and others only if they depend on it. Finished steps cannot change. Showing it is enough; the person approves it by starting it.

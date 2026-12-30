@@ -46,7 +46,7 @@ It has to outlive this session, so make it a `you` substep: give the exact comma
 
 Python: `phoenix.otel.register(project_name=..., endpoint="<address>/v1/traces", protocol="http/protobuf", batch=True)`, then the OpenInference instrumentor of the client the project uses, called with that provider. Node: `register({ projectName, url })` of `@arizeai/phoenix-otel` with the OpenInference instrumentation of the client; read its documentation, since this was not tried here. Another language: plain OpenTelemetry over HTTP to `<address>/v1/traces`.
 
-- Put it in one small file that is called before the first model call. Turn it on with a setting such as `PHOENIX_COLLECTOR_ENDPOINT`, so that tests and other computers do not need Phoenix.
+- Put it in one small new file that is called before the first model call. The line that calls it, and what is needed for the prompt version and request ID, is all that changes in the software; name those files under `app`. Turn it on with a setting such as `PHOENIX_COLLECTOR_ENDPOINT`, so that tests and other computers do not need Phoenix.
 - Name the instrumentor. `auto_instrument=True` picks up whatever is installed.
 - HTTP needs only the port of the page; gRPC needs a second one, which is often taken.
 - `batch=True` sends in the background. A script that ends early calls `force_flush()` on the provider. A failure to record is logged and never breaks a request.

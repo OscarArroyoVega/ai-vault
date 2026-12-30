@@ -29,10 +29,12 @@
 }
 ```
 
-- `area`: `test`, `eval`, `dataset`, `guardrail`, `observability`, `feedback` or `rl`. Code that is simply broken goes under `test`.
+- `area` says where the finding goes. A gap in how the software is checked: `test`, `eval`, `dataset`, `observability` or `feedback`. Something about the software itself: `bug` (it does something wrong today), `guardrail` (a serious failure is not stopped), `rl` (a reward or ranking that favours bad results) or `other`. Gaps can be closed by a plan. The second kind goes to the improvement report, and nobody changes it here.
+- Ask of each finding: would closing it change what users get? Then it is not a gap. A new feedback button, for example, is `other`; storing the feedback that already comes in is `feedback`.
+- Broken code that also has no test is one finding, a `bug`. Code that works and has no test is a `test`.
 - `quote` is copied exactly from one line. `line` is that line's number.
 - `absent` is required when a whole thing is missing, such as a test, eval or log. For a weakness in something that exists, quote it instead. `what` names the missing thing in plain words. `pattern` and `paths` are regular expressions; `pattern` ignores case; an empty `paths` searches every file. Choose a search that would find the thing if it existed; `paths` must match at least one file.
-- `fix` is the action in one short phrase of at most 90 characters. It stands beside the title in the index of problems.
+- `fix` is the action in one short phrase of at most 90 characters. It stands beside the title in the index.
 - `now` and `after` are drawn as two small flow diagrams, so give both: 2 to 5 steps of at most 90 characters, for one realistic case, in words the product's owner uses. Check that this case really happens with the code and data in the repository; a plausible example can still be false. The last step of `now` is the harm; the last step of `after` is the good result.
 - `choice` only when the fix depends on a decision that belongs to the owner, such as product behaviour, cost or risk. Never for something the code or good practice settles.
 
@@ -60,7 +62,7 @@ A repository often records its own gaps in a roadmap, plans or ADRs. Read those 
 - Prefer many fast unit tests, fewer integration tests, very few end-to-end tests. Test observable behaviour.
 - Ordinary code around a model call (parsing, tool functions, retries) needs tests with a fake model, not evals.
 - Do not report wiring, configuration, constants or trivial wrappers. Do not report a module whose behaviour is already covered through another test.
-- If the code looks wrong, say so. Do not suggest a test that locks in a bug.
+- If the code is wrong, report a `bug` with an input that shows it. Do not suggest a test that locks in a bug.
 
 ## Evals and datasets
 

@@ -122,6 +122,7 @@ def test_from_observing_to_a_scored_eval(repo, problems):  # noqa: F811
     page = problems  # noqa: F811
     assert "quote not found" in observed(repo, model={"state": "recorded", "file": "pay.py", "line": 2, "quote": "log(model)"}).stderr
     assert observed(repo).returncode == 0
+    guide("open", repo, "--evaluate", "--no-browser")
     page.answer(observe="pay-chat")
     assert job(repo) == {"do": "plan", "finding": "record-pay-chat", "note": ""}
     plan(repo, "record-pay-chat")
@@ -172,7 +173,9 @@ def test_from_observing_to_a_scored_eval(repo, problems):  # noqa: F811
     assert after["examples"]["test"] == view["examples"]["test"] - 1  # it cannot measure its own fix
     assert guide("evaluate", repo, *command[:-2], sys.executable, "-c", "raise SystemExit('no key')").stderr.count("no key") == 1
     assert guide("done", repo, "bye").returncode == 0
-    assert "Pay chat fails" in (repo / ".repo-audit/report.md").read_text()
+    better = (repo / ".repo-audit/improve.md").read_text()
+    assert "Pay chat fails" in better and "Found by the eval" in better  # nobody fixes the app here
+    assert f"- Pay chat: {run['scores']['normal']['passed']} of {run['scores']['normal']['total']} in normal use" in better
 
 
 def test_recorded_answers_stay_out_of_the_conversation(feature):

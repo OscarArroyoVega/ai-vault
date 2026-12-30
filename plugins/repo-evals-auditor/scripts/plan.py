@@ -1,4 +1,7 @@
-"""The plan that turns an audit into tracing, datasets and evals: steps, substeps and checks.
+"""The plan that turns an audit into tracing, tests, datasets and evals: steps, substeps and checks.
+
+It does not change what the software does. A problem in the software itself is at most shown by a test that is
+expected to fail; fixing it is left to the person, with the improvement report.
 
 The plan lives in .repo-audit/guide/plan.json, and its readable index in .repo-audit/plan.md.
 A check turns green for one of three reasons, never because Claude says so:
@@ -8,9 +11,12 @@ A check turns green for one of three reasons, never because Claude says so:
 """
 import re
 import time
+from pathlib import Path
 
 from cases import Bad, Feature, features
+from check_findings import for_app
 from find_llm_calls import redact
+from scan_repo import EVAL_PATH, TEST_DIR, TEST_FILE
 from store import read, write
 
 ID = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
@@ -21,6 +27,18 @@ WHO, BY = ("claude", "you"), ("command", "you", "data")
 # What can be counted for one AI feature. The value says whether the check needs a number to reach.
 COUNTS = {"good": False, "judged": True, "examples": True, "bad": True, "valid": False, "grader": True, "scored": False}
 GREEN = ("ok", "waived")
+OLD_DRAFT = "An older version of this plugin made this plan, and it may change what the software does."
+MOST_STEPS, MOST_CHECKS = 8, 35  # a longer plan is not finished; the rest waits for a next one
+# Documents, and the lists and settings of tools. They do not decide what the software does.
+BESIDE = re.compile(r"(^|/)(docs?|\.github|\.gitlab|\.circleci|\.vscode)/|\.(md|rst|txt|lock|sum|mod)$|(^|/)(\.git\w+|\.env\.(example|sample|template)|LICENSE|Makefile|"
+                    r"package(-lock)?\.json|pnpm-lock\.yaml|pyproject\.toml|setup\.cfg|Pipfile|Cargo\.toml|Gemfile|tox\.ini|pytest\.ini|(docker-)?compose[^/]*\.ya?ml)$", re.I)
+
+
+def of_app(name: str) -> bool:
+    """Whether a file can change what the software does. A prompt does, wherever it is kept."""
+    if TEST_FILE.search(name) or TEST_DIR.search(name) or EVAL_PATH.search(name):
+        return False
+    return "prompt" in name.lower() or not BESIDE.search(name)
 
 
 def measure(feature: Feature, needs: str, least: int) -> tuple[bool, str]:
@@ -93,11 +111,11 @@ class Plan:
         return found | {f.id: f.info["name"] for f in features(self.guide.repo) if f.id not in found}
 
     def questions(self, data: dict) -> list:
-        """Claude's questions, and the choices the audit already found for the problems in the plan."""
+        """Claude's questions, and the choices the audit already found for the gaps in the plan."""
         findings, items = self.findings(), self.guide.items()
         chosen = [q for q in data["questions"] or [] if q.get("finding") in (None, *data["scope"])]
         return chosen + [{"id": f"choice-{key}", "finding": key, "why": findings[key]["why"], "given": items.get(key, {}).get("option")} | findings[key]["choice"]
-                         for key in data["scope"] if findings.get(key, {}).get("choice")]
+                         for key in data["scope"] if findings.get(key, {}).get("choice") and not for_app(findings[key])]
 
     def show_questions(self) -> None:
         data = self.need("audit", "asking", "planning", "work")
@@ -140,11 +158,14 @@ class Plan:
             out.append("the plan lacks a 'summary'")
         if plan.get("viewer") and not re.fullmatch(r"https?://[\w.:\[\]-]+(/[\w./-]*)?", str(plan["viewer"])):
             out.append("'viewer' is the address of Phoenix, such as http://127.0.0.1:6006")
-        if not 1 <= len(steps) <= 12:
-            out.append("a plan has 1 to 12 steps")
+        new = data["phase"] == "planning"
+        if not 1 <= len(steps) <= (MOST_STEPS if new else 12):
+            out.append(f"a plan has 1 to {MOST_STEPS} steps")
         elif steps[0].get("id") != "setup":
             out.append("the first step is the one with id 'setup'")
-        solved, served = set(), set()
+        if new and (many := sum(len(p.get("checks") or []) for s in steps for p in s.get("substeps") or [])) > MOST_CHECKS:
+            out.append(f"the plan has {many} checks, and at most {MOST_CHECKS} can be followed. Join small substeps, and move what can wait to 'left_out', for a next plan")
+        solved, served, fixes = set(), set(), []
         for step in steps:
             name = step.get("id")
             if not ID.fullmatch(name or "") or name in names:
@@ -166,6 +187,13 @@ class Plan:
                     if not isinstance(part.get(key, []), list) or not all(isinstance(x, str) and x.strip() for x in part.get(key, [])):
                         out.append(f"{path}: {key!r} is a list of texts")
                         part[key] = []
+                app = part.get("app") or {}
+                if not isinstance(app, dict) or not all(isinstance(why, str) and why.strip() for why in app.values()):
+                    out.append(f"{path}: 'app' gives, for each file of the software, why it still does the same")
+                    app = {}
+                out += [f"{path}: 'app' names {f}, which is not in 'files'" for f in app if f not in part.get("files", [])]
+                if named := [f for f in self.guide.known(data.get("base", ""), part.get("files", [])) if of_app(f) and f not in app]:
+                    fixes.append(f"  {path}: {', '.join(named)}")
                 if part.get("installs"):
                     if name != "setup":
                         out.append(f"{path}: put every install in the setup step, so that the person approves them together")
@@ -200,6 +228,9 @@ class Plan:
                             out.append(f"{where}: needs the number 'at_least'")
                         if not part.get("feature"):
                             out.append(f"{where}: the substep needs the 'feature' whose data is counted")
+        if fixes:
+            out.append("this plan does not change what the software does, and these files are part of it. If a change only records the AI call, say so under 'app'. "
+                       "Otherwise take it out: a fix belongs in the improvement report\n" + "\n".join(fixes) + "\n")
         left = plan.get("left_out") or {}
         for key in data["scope"]:
             if (key in solved) == bool(str(left.get(key) or "").strip()):
@@ -228,7 +259,7 @@ class Plan:
         if errors:
             raise Bad("the plan cannot be shown yet:\n" + "\n".join(errors))
         if data["phase"] == "planning":
-            return self.save(data | {"plan": plan, "phase": "approve", "since": time.time(), "note": ""})
+            return self.save(data | {"plan": plan, "phase": "approve", "app_checked": True, "since": time.time(), "note": ""})
         steps = {s["id"]: data["steps"][s["id"]] if s["id"] in fixed else {"state": "todo", "note": ""} for s in plan["steps"]}
         data |= {"plan": plan, "steps": steps, "parts": {k: v for k, v in data["parts"].items() if k.split("/")[0] in fixed}}
         self.sort_findings(data)
@@ -241,7 +272,7 @@ class Plan:
         left = data["plan"].get("left_out") or {}
         for key in data["scope"]:
             if key in items and items[key]["state"] in ("open", "later", "planned"):
-                items[key] |= {"state": "later", "note": left[key]} if left.get(key) else {"state": "planned", "note": ""}
+                items[key] |= {"state": "later", "note": left[key]} if left.get(key) else {"state": "planned", "note": ""}  # shown by a test, if it is about the app
         write(self.guide.file("items"), items)
         for key, step in data["steps"].items():
             if step["state"] == "skipped":
@@ -312,7 +343,7 @@ class Plan:
         data = self.data
         if data is None:
             return None
-        out = {k: data[k] for k in ("phase", "since", "scope", "calls", "note", "skipped", "answers")} | {"closing": data.get("closing", "")}
+        out = {k: data[k] for k in ("phase", "since", "scope", "calls", "note", "skipped", "answers")} | {"closing": data.get("closing", ""), "app_checked": bool(data.get("app_checked"))}
         out |= {"questions": self.questions(data), "asked": data["questions"] is not None, "names": self.calls(), "steps": [], "left_out": {}, "summary": "", "viewer": ""}
         if data["plan"]:
             out |= {"summary": data["plan"]["summary"], "left_out": data["plan"].get("left_out") or {}, "viewer": data["plan"].get("viewer") or ""}
@@ -328,7 +359,8 @@ class Plan:
         """The plan as a page of Markdown with a box for every check."""
         box = {"ok": "[x]", "waived": "[-]", "failed": "[ ] (failed)", "open": "[ ]"}
         names = {q["id"]: q["question"] for q in self.questions(data)}
-        out = ["# Implementation plan", "", data["plan"]["summary"], ""]
+        out = ["# Implementation plan", "", data["plan"]["summary"], "",
+               "This plan does not change what the software does. What to improve there is in `improve.md`, next to this file." if data.get("app_checked") else OLD_DRAFT, ""]
         if data["phase"] == "approve":
             out += ["**A draft: not approved yet.**", ""]
         if data["answers"]:
@@ -339,6 +371,7 @@ class Plan:
             for place, part in enumerate(step["substeps"], 1):
                 change = data["parts"].get(f"{step['id']}/{part['id']}", {}).get("change")
                 out += [f"- **{number}.{place} {part['title']}**" + (" (you)" if part["who"] == "you" else "") + (f", commit {change['commit'][:10]}" if change else "")]
+                out += [f"  - touches `{f}` of the software: {why}" for f, why in (part.get("app") or {}).items()]
                 out += [f"  - {box[c['state']]} {c['label']}" + (f": {c['value']}" if c["value"] else "") for c in self.checks(data, step["id"], part)]
             out.append("")
         if left := data["plan"].get("left_out"):
@@ -348,14 +381,20 @@ class Plan:
 
     # ---- Claude's side ----------------------------------------------------------------
 
+    def scope(self, data: dict) -> dict:
+        """The gaps to close, apart from the problems of the software that a test only shows."""
+        findings = self.findings()
+        return {"scope": [k for k in data["scope"] if not for_app(findings.get(k, {}))],
+                "show with a test, do not fix": [k for k in data["scope"] if for_app(findings.get(k, {}))], "calls": data["calls"]}
+
     def job(self) -> tuple[float, dict] | None:
         """What Claude does next for the plan, with the time it was asked."""
         data = self.data
         if data is None:
             return None
         if data["phase"] in ("audit", "asking") and data["questions"] is None:
-            return data["since"], {"do": "questions", "always": ALWAYS} | {k: data[k] for k in ("scope", "calls", "note") if data[k]}
-        said = {"scope": data["scope"], "calls": data["calls"], "answers": {q["id"]: {"question": q["question"]} | data["answers"].get(q["id"], {}) for q in self.questions(data)}}
+            return data["since"], {"do": "questions", "always": ALWAYS} | {k: v for k, v in (*self.scope(data).items(), ("note", data["note"])) if v}
+        said = {**self.scope(data), "answers": {q["id"]: {"question": q["question"]} | data["answers"].get(q["id"], {}) for q in self.questions(data)}}
         if data["phase"] == "planning":
             return data["since"], {"do": "write-plan", **said, "note": data["note"]}
         if data["phase"] == "done" and not data.get("closing"):
@@ -416,7 +455,13 @@ class Plan:
             raise Bad(f"these checks have not passed yet: {', '.join(bad)}. Run them, or ask with stuck")
         own = data["parts"].setdefault(path, {})
         if change:
-            change["unplanned"] = [f for f in change.pop("touched") if f not in part.get("files", [])]
+            touched = change.pop("touched")
+            # The person approved the files under 'app' with the step, or allowed another one in an answer.
+            allowed = [*(part.get("app") or {}), *(f for f in touched if Path(f).name in own.get("asked", ""))]
+            if data.get("base") and (extra := [f for f in self.guide.known(data["base"], touched) if of_app(f) and f not in allowed]):
+                raise Bad(f"this commit changes the software itself: {', '.join(extra)}. The plan does not allow that. Take that part out, and add the idea with 'found'. "
+                          "If the recording cannot work without it, ask with 'stuck' and name the file")
+            change["unplanned"] = [f for f in touched if f not in part.get("files", [])]
             if change["commit"] in own.get("commits", []):
                 raise Bad("this commit was already shown; give the new one, or --no-change")
             if before := own.get("change"):  # a correction comes on top, and the person sees both
@@ -486,7 +531,10 @@ class Plan:
         elif act == "revise" and phase == "approve" and note:
             data |= {"phase": "planning", "since": time.time(), "note": note}
         elif act == "approve" and phase == "approve":
-            data |= {"phase": "work", "steps": {s["id"]: {"state": "todo", "note": ""} for s in data["plan"]["steps"]}, "parts": {}}
+            if not data.get("app_checked"):
+                raise Bad(OLD_DRAFT + " Ask for changes first, so that it is written again.")
+            data |= {"phase": "work", "steps": {s["id"]: {"state": "todo", "note": ""} for s in data["plan"]["steps"]}, "parts": {},
+                     "base": self.guide.git("rev-parse", "HEAD").strip()}
             self.sort_findings(data)
             self.onward(data)
         elif phase in ("work", "done") and body.get("step") in data["steps"]:
@@ -557,21 +605,21 @@ class Plan:
         return {p["id"]: self.checks(data, step, p) for p in self.parts(data, step)}
 
     def settle(self, data: dict, step: str) -> None:
-        """Carry the result of a step over to the problems it solves on the map."""
-        items, state = self.guide.items(), data["steps"][step]
+        """Carry the result of a step over to the map: gaps are closed, problems of the software are shown by a test."""
+        items, state, findings = self.guide.items(), data["steps"][step], self.findings()
         places = {}
         for s in data["plan"]["steps"]:
             for p in s["substeps"]:
                 for f in p.get("findings", []):
                     places.setdefault(f, []).append((s["id"], p["id"]))
         for key, where in places.items():
-            if key not in items or step not in [s for s, _ in where] or items[key]["state"] not in ("planned", "solved", "later"):
+            if key not in items or step not in [s for s, _ in where] or items[key]["state"] not in ("planned", "solved", "shown", "later"):
                 continue
             states = [data["steps"][s]["state"] for s, _ in where]
             change = next((c for s, p in reversed(where) if (c := data["parts"].get(f"{s}/{p}", {}).get("change"))), None)
             if all(s == "done" for s in states):
                 runs = [r | {"label": c["label"]} for s, p in where for c in data["steps"][s]["final"][p] for r in c["runs"]]
-                items[key] |= {"state": "solved", "note": "", "since": time.time(), "runs": runs, **({"change": change} if change else {})}
+                items[key] |= {"state": "shown" if for_app(findings[key]) else "solved", "note": "", "since": time.time(), "runs": runs, **({"change": change} if change else {})}
             elif "skipped" in states:
                 items[key] |= {"state": "later", "note": state["note"]}
             else:

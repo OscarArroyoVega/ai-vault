@@ -32,6 +32,7 @@ button.main:hover:not(:disabled){background:#a9360a;border-color:#a9360a}
 .arrow{display:grid;place-items:center;width:25px;height:17px;border-radius:99px;background:var(--cream);color:var(--orange);margin-inline-end:-8px;flex:none;transition:transform .18s}
 .arrow svg.ic{stroke-width:2;width:11px;height:11px}button.main:hover:not(:disabled) .arrow{transform:translateX(3px)}
 button.link{border:0;background:none;padding:6px 0;min-height:0;color:var(--orangeink);text-decoration:underline;text-underline-offset:4px}
+.dark button.link{color:var(--peach)}
 :focus-visible{outline:2px solid var(--orange);outline-offset:3px}.dark :focus-visible{outline-color:var(--salmon)}main:focus{outline:0}
 textarea{width:100%;min-height:72px;border:1px solid var(--field);border-radius:9px;padding:9px 12px;background:var(--white);resize:vertical}
 label{display:block;font-weight:500;margin-bottom:6px;font-size:13.5px}
@@ -187,16 +188,18 @@ const AREAS = {
   dataset: ['Datasets', 'The examples that quality is measured on.'],
   observability: ['Tracing', 'What must be recorded to explain a bad result.'],
   feedback: ['User feedback', 'What users tell you, and where it goes.'],
-  rl: ['Learning loops', 'Code or models that change from past results.']};
+  bug: ['Bugs', 'The software does something wrong today.'],
+  rl: ['Learning loops', 'Code or models that change from past results.'],
+  other: ['Other', 'Something else worth knowing.']};
 const LEVEL = {high: ['High', 'Fix first'], medium: ['Medium', 'Fix next'], low: ['Low', 'Can wait']};
 // Each state of a problem: its label, how the label looks, and its place on the problem's own line.
 const STATE = {
-  open: ['To decide', '', 0], later: ['Later', 'off', 0], no: ['Not a problem', 'off', 0],
+  open: ['Open', '', 0], later: ['Later', 'off', 0], no: ['Not a problem', 'off', 0],
   planning: ['Claude is planning', 'busy', 1], approve: ['Approve the plan', 'you', 1],
   fixing: ['Claude is fixing', 'busy', 2], undoing: ['Being undone', 'busy', 2], stuck: ['Question for you', 'you', 2],
-  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4], planned: ['In the plan', '', 1]};
-const GROUPS = {all: ['All', () => true], you: ['Needs you', s => STATE[s][1] === 'you'], open: ['To decide', s => s === 'open'],
-  busy: ['In progress', s => STATE[s][1] === 'busy'], planned: ['In the plan', s => s === 'planned'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', s => s === 'later' || s === 'no']};
+  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4], planned: ['In the plan', '', 1], shown: ['Shown by a test', 'good', 1]};
+const GROUPS = {all: ['All', () => true], gaps: ['Tests and evals', (s, f) => !f.app], app: ['The software itself', (s, f) => f.app], you: ['Needs you', s => STATE[s][1] === 'you'],
+  busy: ['In progress', s => STATE[s][1] === 'busy'], planned: ['In the plan', s => s === 'planned'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', (s, f) => s === 'later' && !f.app || s === 'no']};
 const KIND = {code: 'code', model: 'uses a model', mixed: 'code and model', evaluation: 'measures quality', training: 'trains or tunes'};
 let data = null, version = '', where = {}, draft = {}, lost = 0, error = '', quiet = 0, busy = false;
 let group = 'all', area = '', picked = null; // the filters of the index, and the system selected on the map
@@ -238,11 +241,14 @@ const systems = () => data.map ? data.map.systems : [];
 const home = f => systems().find(s => s.files.includes(f.evidence[0].file)) || systems().find(s => f.evidence.some(e => s.files.includes(e.file)));
 const look = f => ({solved: 'off', later: 'aside', no: 'aside'}[item(f).state] || f.severity);
 const mark = f => f.number + (item(f).state === 'solved' ? '✓' : '');
-const tile = f => el('button', {class: 'num ' + look(f), title: f.title, 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]} priority. ${STATE[item(f).state][0]}`, on: () => go({id: f.id})}, mark(f));
+const tile = f => el('button', {class: 'num ' + look(f), title: f.title, 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]} priority. ${named(f)}`, on: () => go({id: f.id})}, mark(f));
 const num = f => el('span', {class: 'num ' + look(f), 'aria-label': `Problem ${f.number}, ${f.severity}`}, mark(f));
 const queue = () => problems().filter(f => STATE[item(f).state][1] === 'busy').sort((a, b) => item(a).since - item(b).since);
+// What is wrong in the software itself is never solved here, so its states have other names.
+const APP = {open: 'In the report', later: 'In the report', planned: 'A test is planned'};
+const named = f => f.app && APP[item(f).state] || STATE[item(f).state][0];
 const label = f => {
-  const [text, kind] = STATE[item(f).state];
+  const kind = STATE[item(f).state][1], text = named(f);
   return el('span', {class: 'state ' + kind}, kind === 'busy' && queue()[0] !== f ? 'Waiting for Claude' : text);
 };
 
@@ -314,7 +320,7 @@ function diagram(chosen, pick) {
     const step = Math.min(29, (W - 46) / Math.max(hits.length - 1, 1));
     hits.forEach((f, i) => {
       const cx = x + 23 + i * step, cy = y + H - 20, open = () => go({id: f.id});
-      const pin = svg('g', {class: 'pin ' + look(f), tabindex: 0, role: 'button', 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]}. ${STATE[item(f).state][0]}`},
+      const pin = svg('g', {class: 'pin ' + look(f), tabindex: 0, role: 'button', 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]}. ${named(f)}`},
         svg('rect', {x: cx - 12.5, y: cy - 12.5, width: 25, height: 25, rx: 7}));
       const t = svg('text', {x: cx, y: cy + 4.5}); t.textContent = mark(f);
       const tip = svg('title'); tip.textContent = f.title;
@@ -336,7 +342,7 @@ const pickSystem = id => { picked = picked === id ? null : id; draw(); document.
 
 function checkMap() {
   if (!data.map) return [el('section', {class: 'dark glow'}, eye('Getting started'), h(1, 'Claude is ', dim('reading your code')),
-    el('p', {}, 'First you check a map of your software. Then you get a map of its problems, and solve them one at a time, in any order. Nothing in your code changes before you approve a plan for it.'),
+    el('p', {}, 'First you check a map of your software. Then you see what its tests and evals miss, and what is wrong in the software itself. The audit only reads: it changes nothing in your code.'),
     el('p', {class: 'soft'}, 'You can leave this tab open. Its title changes when it is your turn.'))];
   const s = systems().find(x => x.id === picked) || systems()[0], key = 'map' + data.state.ask;
   const wrong = el('button', {on: () => send({ok: false, ask: data.state.ask, note: drafted(key).note})}, 'It is wrong, redo the map');
@@ -351,13 +357,13 @@ function checkMap() {
 
 /* ---- home: the map of problems and their index ---- */
 function homeView() {
-  const all = problems(), left = all.filter(f => !['solved', 'later', 'no'].includes(item(f).state)), solved = all.filter(f => item(f).state === 'solved').length;
+  const all = problems(), gaps = all.filter(f => !f.app && item(f).state !== 'no'), app = all.filter(f => f.app && item(f).state !== 'no'), left = gaps.filter(f => !['solved', 'later'].includes(item(f).state)), solved = gaps.filter(f => item(f).state === 'solved').length;
   if (!all.length) return [el('section', {class: 'dark glow'}, eye('Map of problems'), h(1, 'No problems ', dim('found')), el('p', {}, 'Nothing is missing enough to matter today.'), diagram(null, pickSystem)), extras()];
   const s = systems().find(x => x.id === picked);
   // What needs the person comes before the next problem to decide; the list is already in order of priority.
   const first = all.find(f => STATE[item(f).state][1] === 'you') || all.find(f => item(f).state === 'open');
   const inArea = f => (!area || f.area === area) && (!s || home(f) === s);
-  const shown = all.filter(f => inArea(f) && GROUPS[group][1](item(f).state));
+  const shown = all.filter(f => inArea(f) && GROUPS[group][1](item(f).state, f));
   const chip = (text, on, act) => el('button', {'aria-pressed': String(on), on: act}, text);
   const lost = all.filter(f => !home(f));
   const start = first && item(first).state === 'open';
@@ -365,18 +371,19 @@ function homeView() {
     el('td', {}, el('button', {class: 'link'}, f.title), el('div', {class: 'soft'}, AREAS[f.area][0] + (home(f) ? ' · ' + home(f).name : ''))),
     el('td', {'data-l': 'Fix'}, f.fix || f.action.split(/(?<=[.!?])\s/)[0]), el('td', {'data-l': 'Priority'}, LEVEL[f.severity][0], el('div', {class: 'soft'}, LEVEL[f.severity][1])), el('td', {}, label(f)));
   return [el('section', {class: 'dark glow'},
-      el('div', {class: 'lead'}, el('div', {}, eye('Map of problems'), left.length ? h(1, `${left.length} problem${left.length === 1 ? '' : 's'} `, dim(`to solve in ${data.repo}`)) : h(1, 'Every problem ', dim('has been dealt with')),
-          el('p', {}, building() ? data.map.summary : data.state.phase === 'done' && data.state.message || 'Pick any number, on the map or in the index below, and solve it on its own.')),
-        el('div', {}, el('p', {class: 'score'}, `${solved} / ${all.length}`, el('small', {}, 'solved')), el('div', {class: 'tiles', role: 'group', 'aria-label': 'All problems'}, all.map(tile)))),
+      el('div', {class: 'lead'}, el('div', {}, eye('Map of problems'), left.length ? h(1, `${plural(left.length, 'gap')} `, dim('in tests, evals and data')) : h(1, 'No open gap ', dim('in tests, evals and data')),
+          el('p', {}, building() ? data.map.summary : data.state.phase === 'done' && data.state.message || 'Nothing in your code was changed. Pick any number to see what can go wrong and what to do about it.'),
+          app.length > 0 && el('p', {}, `${plural(app.length, 'more thing')} to improve in the software itself. `, el('button', {class: 'link', on: () => go({tab: 'improve'})}, 'Read the improvement report'))),
+        el('div', {}, solved > 0 && el('p', {class: 'score'}, `${solved} / ${gaps.length}`, el('small', {}, 'gaps closed')), el('div', {class: 'tiles', role: 'group', 'aria-label': 'All problems'}, all.map(tile)))),
       el('div', {class: 'mapcols'}, el('div', {}, diagram(picked, pickSystem),
           lost.length > 0 && el('p', {}, 'Not on the map: ', lost.map(f => [tile(f), ' ']))),
-        el('div', {class: 'stack'}, s ? systemBox(s) : first && !building() && el('div', {class: 'card'}, eye(start ? 'Start here' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
+        el('div', {class: 'stack'}, s ? systemBox(s) : first && !building() && el('div', {class: 'card'}, eye(start ? 'Most serious' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
             main(`${start ? 'Open' : STATE[item(first).state][0] + ', no.'} ${start ? 'problem ' : ''}${first.number}`, () => go({id: first.id}))),
           el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see only its problems.'),
           el('ul', {class: 'legend'}, Object.entries(LEVEL).map(([k, [name]]) => el('li', {}, el('span', {class: 'num ' + k}), `${name} priority, ${all.filter(f => f.severity === k).length}`)),
             el('li', {}, el('span', {class: 'num off'}), 'Solved'), el('li', {}, el('span', {class: 'num aside'}), 'Later or not a problem'))))),
-    el('section', {}, eye('Index'), h(2, 'Problems, fixes ', dim('and recommendations')),
-      el('div', {class: 'filters'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'State'}, Object.entries(GROUPS).map(([k, [name, test]]) => { const n = all.filter(f => inArea(f) && test(item(f).state)).length;
+    el('section', {}, eye('Index'), h(2, 'What was found ', dim('and what to do')),
+      el('div', {class: 'filters'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'State'}, Object.entries(GROUPS).map(([k, [name, test]]) => { const n = all.filter(f => inArea(f) && test(item(f).state, f)).length;
         return (n > 0 || k === 'all' || k === group) && chip(`${name} ${n}`, group === k, () => { group = k; draw(); }); })),
       el('div', {class: 'chips', role: 'group', 'aria-label': 'Category'}, chip('Every category', !area, () => { area = ''; draw(); }),
         Object.keys(AREAS).filter(a => all.some(f => f.area === a)).map(a => chip(AREAS[a][0], area === a, () => { area = a; draw(); })),
@@ -384,7 +391,7 @@ function homeView() {
       area && el('p', {class: 'soft'}, AREAS[area][1]),
       shown.length ? el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Problem', 'Suggested fix', 'Priority', 'State'].map(t => el('th', {scope: 'col'}, t)))), el('tbody', {}, shown.map(row)))) : el('p', {}, 'No problem matches these filters.')),
     extras(),
-    data.state.phase !== 'done' && !building() && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'Done for now?'), el('p', {}, 'Claude writes a summary. Whatever is still open stays in the report.'), el('p', {class: 'soft'}, 'To solve them together, with tracing, datasets and evals in one guided plan, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code.')),
+    data.state.phase !== 'done' && !building() && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'What comes next'), el('p', {}, 'To close the gaps in one guided plan, with tracing, tests, datasets and evals, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code. What is wrong in the software itself is yours to fix, with the improvement report.')),
       main(data.state.finish ? 'Claude is writing the summary' : 'Finish the audit', () => send({finish: true}), {disabled: busy || data.state.finish || queue().length > 0}), error && el('p', {role: 'alert'}, error))];
 }
 const list = (title, items) => (items || []).length > 0 && el('details', {}, el('summary', {}, title), el('ul', {}, items.map(x => el('li', {}, x))));
@@ -417,7 +424,7 @@ function diffLines(diff) { return diff.split('\n').map(l => el('span', {class: /
 
 // What the person can do in the problem's present state. The server checks every action again.
 function panel(f) {
-  if (building() && ['open', 'later', 'no', 'planned'].includes(item(f).state)) return planPanel(f);
+  if (!f.asked && ['open', 'later', 'no', 'planned', 'shown', 'solved'].includes(item(f).state)) return foundPanel(f);
   const it = item(f), key = `${f.id} ${it.state} ${it.since || 0}`, d = drafted(key), needs = [];
   const act = (text, act, {main: first, note, off} = {}) => {
     const click = () => send({finding: f.id, act, seen: it.state, note: d.note, option: d.option});
@@ -433,11 +440,8 @@ function panel(f) {
   };
   const said = it.note && el('p', {}, el('b', {}, 'You said: '), it.note);
   if (['open', 'later', 'no'].includes(it.state)) {
-    if (f.choice && !d.option) d.option = it.option || f.choice.options[f.choice.recommended].label;
     return box({open: 'What should happen with it?', later: 'You left this for later', no: 'You said this is not a problem'}[it.state],
-      [said, f.choice && [el('p', {}, el('b', {}, f.choice.question)), el('div', {class: 'pick'}, f.choice.options.map((o, i) => el('button', {'aria-pressed': String(d.option === o.label), on: () => { d.option = o.label; save(); draw(); }},
-        el('b', {}, o.label + (i === f.choice.recommended ? ' (recommended)' : '')), o.effect)))],
-        el('p', {}, 'If you choose to fix it, Claude writes a plan first. Nothing changes until you approve that plan.')],
+      [said, el('p', {}, 'If you choose to fix it, Claude writes a plan first. Nothing changes until you approve that plan.')],
       'A note for Claude (needed for "Not a problem")', act('Fix it', 'fix', {main: true}), it.state !== 'later' && act('Later', 'later'), it.state !== 'no' && act('Not a problem', 'no', {note: true}));
   }
   if (it.state === 'approve') return box('Approve this plan?', planBox(it.plan), 'Want something different? Say what.', act('Approve and fix', 'approve', {main: true}), act('Change the plan', 'revise', {note: true}), act('Later', 'later'));
@@ -451,15 +455,16 @@ function panel(f) {
 function problemView(f) {
   const at = problems().indexOf(f), next = problems()[at + 1], prev = problems()[at - 1], place = home(f);
   const users = place ? systems().filter(s => (s.depends_on || []).includes(place.id)) : [], used = place ? systems().filter(s => (place.depends_on || []).includes(s.id)) : [];
-  const shows = ['review', 'solved'].includes(item(f).state) && item(f).change;
+  const shows = ['review', 'solved', 'shown'].includes(item(f).state) && item(f).change;
   return [el('div', {class: 'crumb'}, el('button', {on: () => go({})}, '← All problems'), el('div', {}, prev && el('button', {on: () => go({id: prev.id})}, `← No. ${prev.number}`), next && el('button', {on: () => go({id: next.id})}, `No. ${next.number} →`))),
     el('div', {class: 'top'}, num(f), el('div', {}, eye(AREAS[f.area][0]), h(1, f.title), el('span', {class: 'tag ' + f.severity}, `${LEVEL[f.severity][0]} priority`), place && el('span', {class: 'tag'}, place.name), label(f))),
-    el('section', {class: 'dark glow', style: 'margin-bottom:16px'}, line(item(f).state)),
+    f.asked && el('section', {class: 'dark glow', style: 'margin-bottom:16px'}, line(item(f).state)),
     el('div', {class: 'work'},
-      el('div', {class: 'rest'}, shows && el('div', {class: 'card'}, eye('The fix'), h(3, 'What Claude did'), changeBox(item(f).change, item(f).runs)),
+      el('div', {class: 'rest'}, shows && el('div', {class: 'card'}, eye(f.app ? 'The test' : 'The fix'), h(3, 'What Claude did'), changeBox(item(f).change, item(f).runs)),
         f.now ? el('div', {class: 'pair'}, el('div', {class: 'card'}, eye('Today'), h(3, 'What can happen now'), flow(f.now, 'now')), el('div', {class: 'dark'}, eye('Afterwards'), h(3, 'After the fix'), flow(f.after, 'after'))) : ''),
       panel(f),
       el('div', {class: 'rest'}, el('div', {class: 'card'}, el('div', {class: 'facts'}, el('div', {}, eye('Why it matters'), el('p', {}, f.why)), el('div', {}, eye('Suggested fix'), el('p', {}, f.action)))),
+        f.choice && el('div', {class: 'card', style: 'margin-top:16px'}, eye('To decide first'), h(3, f.choice.question), el('ul', {class: 'does'}, f.choice.options.map((o, i) => el('li', {}, el('b', {}, o.label + (i === f.choice.recommended ? ' (suggested)' : '') + ': '), o.effect)))),
         el('div', {class: 'acc'}, el('details', {}, el('summary', {}, 'Evidence in the code'), f.evidence.map(evidence), (f.absent || []).map(a => el('p', {}, 'Searched for and not found: ' + a.what))),
           place && el('details', {}, el('summary', {}, 'Where it is'), el('div', {class: 'where'}, el('ul', {class: 'in'}, users.map(s => el('li', {}, s.name + ' →'))), el('strong', {}, place.name), el('ul', {}, used.map(s => el('li', {}, '→ ' + s.name))))))))];
 }
@@ -497,7 +502,7 @@ function callBox(c, lacks) {
   const out = el('section', {class: 'work'}, el('div', {class: 'rest'}, el('div', {class: 'card'}, eye('What is recorded'), h(2, c.name), el('p', {}, el('code', {}, `${c.file}:${c.line}`)),
       Object.entries(FIELDS).map(([k, name]) => { const x = c.fields[k]; return el('details', {}, el('summary', {}, el('span', {class: 'has ' + x.state, 'aria-hidden': 'true'}, HAS[x.state][0]), `${name}: ${HAS[x.state][1]}`),
         x.note && el('p', {}, x.note), x.file ? [el('p', {}, el('code', {}, `${x.file}:${x.line}`)), el('pre', {}, x.quote)] : el('p', {}, 'Nothing in the code keeps it.')); }))),
-    building() ? el('aside', {class: 'card side'}, eye('In the plan'), h(3, data.plan.calls.includes(c.id) ? 'This call is part of your plan' : 'This call is not in your plan'), el('p', {}, 'The plan adds what is missing here, and builds its dataset and its eval.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))) : el('aside', {class: 'side stack', style: 'grid-row:1/3'},
+    !building() && !evaluating() ? el('aside', {class: 'card side'}, eye('Recording'), h(3, lacks.length ? `${lacks.length} of 8 not fully recorded` : 'Everything is recorded'), el('p', {}, 'The audit only shows this. To record what is missing, and to build a dataset and an eval for this call, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code.')) : building() ? el('aside', {class: 'card side'}, eye('In the plan'), h(3, data.plan.calls.includes(c.id) ? 'This call is part of your plan' : 'This call is not in your plan'), el('p', {}, 'The plan adds what is missing here, and builds its dataset and its eval.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))) : el('aside', {class: 'side stack', style: 'grid-row:1/3'},
       el('div', {class: 'card'}, eye('Review'), f ? [h(3, 'Its answers are under review'), main('Go to the review', () => go({tab: 'review', id: c.id}))]
         : [h(3, 'Read its answers and build an eval'), el('p', {}, 'Say first what a good answer is. You will judge every case by it.'), field(key, 'good', 'A good answer', '', set),
           el('label', {class: 'check', style: 'margin-top:12px'}, users, 'It has no users yet, so invent the questions'), el('div', {class: 'do'}, start)], fails()),
@@ -602,18 +607,20 @@ function evalsView() {
       run.disagree.length > 0 && [el('details', {}, el('summary', {}, 'Where it disagrees'), run.disagree.map(x => el('p', {class: 'case'}, x.input))), !work && el('div', {class: 'do'}, el('button', {on: () => act('grader').then(() => error || go({id: 'grader-' + f.id}))}, 'Have the grader corrected'))]),
     run && run.scores && el('section', {}, eye('Misses'), h(2, run.results.length ? `${run.results.length} answers failed` : 'Every answer passed'), run.results.length > 0 && el('div', {class: 'acc'}, run.results.map(x => { const p = problem('miss-' + x.id); return el('details', {}, el('summary', {}, el('span', {class: 'tag ' + (x.pool === 'failure' ? 'high' : 'medium')}, PLACE[x.pool]), x.input.slice(0, 110)),
         el('p', {}, el('b', {}, 'Expected: '), x.expected), el('p', {class: 'case'}, el('b', {}, 'Got: '), x.output), x.reason && el('p', {}, el('b', {}, 'Why it failed: '), x.reason),
-        el('div', {class: 'do', style: 'margin-bottom:14px'}, p ? el('button', {on: () => go({id: p.id})}, `Open problem ${p.number}`) : [el('button', {on: () => act('miss', {case: x.id}).then(() => error || go({id: 'miss-' + x.id}))}, 'Fix this one'), el('p', {class: 'soft', style: 'margin:0;flex:1 1 200px'}, 'Claude will read this case. It moves from the test to the tuning examples, because it cannot measure its own fix.')])); }))),
+        el('div', {class: 'do', style: 'margin-bottom:14px'}, p ? el('button', {on: () => go({id: p.id})}, `Open problem ${p.number}`) : [el('button', {on: () => act('miss', {case: x.id}).then(() => error || go({id: 'miss-' + x.id}))}, 'Add to the improvement report'), el('p', {class: 'soft', style: 'margin:0;flex:1 1 200px'}, 'It moves from the test to the tuning examples: whoever fixes it reads it, so it cannot measure that fix.')])); }))),
     f.history.length > 1 && el('section', {}, eye('History'), h(2, 'Earlier runs'), el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Run', 'Normal use', 'Known failures'].map(x => el('th', {scope: 'col'}, x)))), el('tbody', {}, f.history.map((r, i) => el('tr', {}, el('td', {}, i + 1), el('td', {'data-l': 'Run'}, r.label), ['normal', 'failure'].map((k, j) => el('td', {'data-l': ['Normal use', 'Known failures'][j]}, r.scores?.[k] ? `${r.scores[k].passed} of ${r.scores[k].total}` : 'not scored')))).reverse()))),
       el('p', {class: 'soft', style: 'margin-top:10px'}, 'When the ranges of two runs overlap widely, the difference may be chance.'))];
 }
 
 /* ---- the frame ---- */
-const TABS = {observe: ['Observe', observeView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+const TABS = {observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+// Answers are judged and scored here only for the evaluate skill, or if that was begun before.
+const evaluating = () => data.state.mode !== 'audit' || (data.features || []).length > 0;
 function tabs() {
   if (building()) return planTabs();
-  const show = data.state.phase !== 'map' && (data.observe || (data.features || []).length > 0), left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
+  const show = data.state.phase !== 'map', left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
   $('tabs').hidden = !show;
-  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).map(([k, [name]]) => [k, name])].map(([k, name]) =>
+  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
     el('button', {'aria-current': (where.tab || '') === k && 'page', on: () => go(k ? {tab: k} : {})}, name, k === 'review' && left > 0 && el('i', {'aria-label': 'needs you'}, '●'))));
 }
 function go(to, back) {
@@ -641,9 +648,9 @@ function status() {
   else if (first) { kind = 'busy'; text = `Problem ${first.number}: ${STATE[item(first).state][0]}`; }
   else if ((data.features || []).some(f => f.state === 'collecting' || f.suggest || f.evaluate)) { kind = 'busy'; const f = data.features.find(f => f.state === 'collecting' || f.suggest || f.evaluate); text = f.state === 'collecting' ? 'Claude is writing the export script' : f.suggest ? 'Claude is judging the cases' : 'Claude is running the eval'; }
   else if (state.finish) { kind = 'busy'; text = 'Claude is writing the summary'; }
-  else if (quiet > 12) text = 'Claude is not waiting for your choices. Write "continue the audit" in Claude Code.';
+  else if (quiet > 12 && state.phase !== 'done') text = 'Claude is not waiting for your choices. Write "continue the audit" in Claude Code.';
   else if (where.tab === 'review' && (feature(where.id) || data.features[0])?.now) text = 'Judge one answer at a time';
-  else text = state.phase === 'done' ? 'Finished. You can still pick a problem.' : 'Pick a problem to solve';
+  else text = state.phase === 'done' ? 'The audit is finished' : evaluating() ? 'Pick an AI call on Observe' : 'The audit is ready to read';
   $('status').className = 'status ' + kind;
   if ($('statustext').textContent !== text) $('statustext').textContent = text;
   $('jump').replaceChildren(...(to ? [to.tab ? main('Go there', () => go(to)) : main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));

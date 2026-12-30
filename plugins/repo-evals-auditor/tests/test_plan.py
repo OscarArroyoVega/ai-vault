@@ -5,12 +5,13 @@ import sys
 
 import pytest
 
-from test_guide import commit, guide, page, repo  # noqa: F401  (fixtures)
+from test_guide import BUG, add_bug, commit, guide, page, repo  # noqa: F401  (fixtures)
 
 SCRIPTS = __import__("pathlib").Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from cases import Bad  # noqa: E402
 from guide import Guide  # noqa: E402
+from plan import of_app  # noqa: E402
 
 FIELDS = ("input", "output", "model", "version", "cost", "time", "error", "request_id")
 OPTIONS = [{"label": "Docker", "effect": "x"}, {"label": "Local", "effect": "y"}]
@@ -28,7 +29,7 @@ def sub(name="one", who="claude", by="command", **more):
 def a_plan(**more):
     return {"summary": "s", "steps": [
         {"id": "setup", "title": "Setup", "goal": "g", "substeps": [sub("tool", installs=["tool==1.2"], undo="remove it"), sub("look", "you", "you")]},
-        {"id": "fix", "title": "Fix", "goal": "g", "substeps": [sub("two", findings=["two"], files=["pay.py"], feature="pay-chat")]}],
+        {"id": "fix", "title": "Fix", "goal": "g", "substeps": [sub("two", findings=["two"], files=["pay.py"], app={"pay.py": "it only records the call"}, feature="pay-chat")]}],
         "left_out": {"one": "small"}} | more
 
 
@@ -185,6 +186,11 @@ def broken(change):
 @pytest.mark.parametrize("change, message", [
     (lambda p: p["steps"].pop(0), "first step is the one with id 'setup'"),
     (lambda p: p["steps"][0]["substeps"][0].pop("undo"), "say in 'undo'"),
+    (lambda p: p["steps"][1]["substeps"][0].pop("app"), "fix/two: pay.py\n"),
+    (lambda p: p["steps"][1]["substeps"][0].update(app={"pay.py": " "}), "why it still does the same"),
+    (lambda p: p["steps"][1]["substeps"][0]["app"].update({"x.py": "y"}), "'app' names x.py"),
+    (lambda p: p["steps"].extend({"id": f"s{i}", "title": "t", "goal": "g", "substeps": [sub()]} for i in range(7)), "1 to 8 steps"),
+    (lambda p: p["steps"][1]["substeps"].extend(sub(f"n{i}", checks=[{"id": f"c{j}", "label": "l", "by": "command"} for j in range(6)]) for i in range(6)), "39 checks, and at most 35"),
     (lambda p: p["steps"][0]["substeps"][0].update(installs=["tool"]), "exact version"),
     (lambda p: p["steps"][1]["substeps"][0].update(installs=["x==1.0"], undo="u"), "every install in the setup step"),
     (lambda p: p["steps"][1]["substeps"][0].update(findings=[]), "problem 'two' belongs"),
@@ -311,11 +317,16 @@ def test_new_questions_keep_the_earlier_answers(planning):
     assert planning.guide.job()["answers"]["port"]["option"] == "Local"
 
 
-def test_a_problem_in_the_plan_is_not_also_solved_alone(planning):
+def test_work_in_the_plan_is_not_also_done_alone(planning):
+    path = planning.guide.file("problems")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for finding in data["findings"]:
+        finding["asked"] = True  # as if the person had asked for both on the page before
+    path.write_text(json.dumps(data), encoding="utf-8")
     refuse("is in the plan", planning.guide.record, {"finding": "one", "act": "fix"}, "test")
     planning.show(a_plan())
     planning.say("approve")
-    refuse("not possible now", planning.guide.record, {"finding": "two", "act": "fix", "option": "A"}, "test")
+    refuse("not possible now", planning.guide.record, {"finding": "two", "act": "fix"}, "test")
     planning.guide.record({"finding": "one", "act": "fix"}, "test")  # left out, so it can be picked on its own
 
 
@@ -343,3 +354,103 @@ def test_the_tick_button_works_through_the_page(started):
         assert started.plan.view()["steps"][0]["substeps"][1]["checks"][0]["state"] != "ok"
     finally:
         assert implement("close", started.repo).returncode == 0
+
+
+@pytest.mark.parametrize("name, app", [
+    ("app/main.py", True), ("web/src/App.jsx", True), ("web/index.html", True), ("vite.config.js", True), ("docs/system-prompt.md", True), ("prompts/answer.txt", True),
+    ("tests/test_prompts.py", False), ("web/src/App.test.jsx", False), ("evals/judge_prompt.txt", False), ("api/eval_answers.py", False), ("README.md", False),
+    ("docs/design.md", False), ("package.json", False), ("requirements-dev.txt", False), (".github/workflows/checks.yml", False), (".env.example", False), ("compose.phoenix.yaml", False)])
+def test_what_counts_as_the_software_itself(name, app):
+    assert of_app(name) is app
+
+
+@pytest.fixture
+def bug(work):
+    """A plan that has to show a bug with a test, and nothing more."""
+    add_bug(work.repo)
+    work.guide.show_problems()
+    work.ask()
+    work.say("begin", scope=["two", "rounds"], calls=[])
+    return work
+
+
+def shown_plan(**more):
+    return {"summary": "s", "steps": [{"id": "setup", "title": "Setup", "goal": "g", "substeps": [
+        sub("gap", findings=["two"], files=["tests/test_a.py"]), sub("bug", findings=["rounds"], files=["tests/test_pay.py"]) | more]}]}
+
+
+def test_a_bug_is_shown_by_a_test_and_never_solved(bug):
+    assert [q["id"] for q in bug.plan.view()["questions"]] == ["viewer", "choice-two"]  # what the fix should do is not asked
+    bug.say("answers", answers={"viewer": {"option": "Docker"}, "choice-two": {"option": "A"}})
+    job = bug.guide.job()
+    assert (job["scope"], job["show with a test, do not fix"]) == (["two"], ["rounds"])
+    refuse("setup/bug: pay.py", bug.show, shown_plan(files=["pay.py", "tests/test_pay.py"]))
+    bug.show(shown_plan())
+    bug.say("approve")
+    bug.say("start", step="setup")
+    (bug.repo / "tests").mkdir()
+    for part, name in (("gap", "test_a"), ("bug", "test_pay")):
+        bug.run(f"setup/{part}/c", 1, True)
+        bug.run(f"setup/{part}/c")
+        bug.plan.built(f"setup/{part}", "s", bug.guide.change(commit(bug.repo, f"tests/{name}.py", "x = 1\n"), "s"))
+    bug.say("keep", step="setup")
+    assert bug.items() == {"one": "open", "two": "solved", "rounds": "shown"}
+    better = (bug.repo / ".repo-audit/improve.md").read_text(encoding="utf-8")
+    assert "**A test shows it:**" in better and "remove that mark" in better
+    bug.say("undo", step="setup")
+    assert bug.items()["rounds"] == "planned"
+
+
+def test_a_commit_that_changes_the_software_is_refused(started):
+    started.run("setup/tool/c")
+    change = lambda text: started.guide.change(commit(started.repo, "pay.py", text), "s")  # noqa: E731
+    refuse("changes the software itself: pay.py", started.plan.built, "setup/tool", "s", change("x = 1\n"))
+    started.plan.stuck("setup/tool", "May I also change pay.py, to record the call?")
+    started.say("reply", step="setup", note="yes")
+    started.plan.built("setup/tool", "s", change("x = 2\n"))
+    assert started.plan.view()["steps"][0]["substeps"][0]["change"]["unplanned"] == ["pay.py"]  # and the page says so
+
+
+def test_files_that_the_plan_made_are_its_own(started):
+    commit(started.repo, "tracing.py", "x = 1\n")
+    started.run("setup/tool/c")
+    started.plan.built("setup/tool", "s", started.guide.change(commit(started.repo, "tracing.py", "x = 2\n"), "s"))
+
+
+def test_what_was_seen_on_the_way_is_added_to_the_report(started):
+    path = started.folder / "found.json"
+    path.write_text(json.dumps({"findings": [BUG | {"evidence": [{"file": "pay.py", "line": 2, "quote": "return total * 0.9"}]}]}))
+    wrong = implement("found", started.repo, "--substep", "setup/tool")
+    assert wrong.returncode == 2 and "quote not found" in wrong.stderr and path.is_file()
+    path.write_text(json.dumps({"findings": [BUG, BUG | {"id": "docs", "area": "other", "title": "The guide is out of date → fix"}]}))
+    assert implement("found", started.repo, "--substep", "setup/tool").returncode == 0 and not path.exists()
+    better = (started.repo / ".repo-audit/improve.md").read_text(encoding="utf-8")
+    assert 'Found while working on "tool"' in better and "## Bugs" in better and "## Other things found" in better and "out of date → fix" in better
+    assert started.items()["rounds"] == "open" and started.job() == "build"  # the plan goes on as before
+    started.guide.record({"finding": "rounds", "act": "no", "note": "on purpose"}, "test")
+    assert "Half is always paid" not in (started.repo / ".repo-audit/improve.md").read_text(encoding="utf-8")
+
+
+def test_findings_of_an_older_audit_can_be_sorted_again(planning):
+    path = planning.repo / ".repo-audit/findings.json"
+    data = json.loads(path.read_text())
+    data["findings"][1]["area"] = "bug"
+    path.write_text(json.dumps(data))
+    planning.guide.add_found([BUG], "while preparing the plan")
+    planning.guide.show_problems()
+    job = planning.guide.job()
+    assert (job["scope"], job["show with a test, do not fix"]) == (["one"], ["two"])
+    assert set(planning.items()) == {"one", "two", "rounds"}  # what was found later is kept
+
+
+def test_a_draft_of_an_older_version_cannot_be_approved(planning):
+    planning.show(a_plan())
+    data = planning.plan.data
+    del data["app_checked"]  # as the version before saved it
+    planning.plan.save(data)
+    assert planning.plan.view()["app_checked"] is False and "may change what the software does" in (planning.repo / ".repo-audit/plan.md").read_text()
+    refuse("Ask for changes first", planning.say, "approve")
+    planning.say("revise", note="write it again")
+    planning.show(a_plan())
+    planning.say("approve")
+    assert planning.plan.view()["app_checked"] is True

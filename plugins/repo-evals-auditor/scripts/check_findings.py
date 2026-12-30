@@ -15,11 +15,18 @@ from pathlib import Path
 from find_llm_calls import redact, walk
 from store import utf8
 
-AREAS = {"test", "eval", "dataset", "guardrail", "observability", "feedback", "rl"}
+# Closing one of these changes what the software does. They go to the improvement report, never into a plan.
+APP_AREAS = {"bug", "guardrail", "rl", "other"}
+AREAS = {"test", "eval", "dataset", "observability", "feedback"} | APP_AREAS
 SEVERITIES = {"high", "medium", "low"}
 TEXT = ("id", "title", "why", "action")
 SLACK = 3
 STEP_CHARS = 90
+
+
+def for_app(finding: dict) -> bool:
+    """Whether this is about the software itself, and not about how it is tested, measured or recorded."""
+    return finding.get("area") in APP_AREAS
 
 
 def squash(text: str) -> str:

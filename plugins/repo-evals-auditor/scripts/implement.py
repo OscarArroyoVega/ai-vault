@@ -16,6 +16,9 @@ During an approved step:
     implement.py stuck <repo> "<question>" (--substep STEP/SUBSTEP | --step STEP)
                                                   ask the person something before going on
     implement.py undone <repo> --step STEP        a step was undone as asked
+    implement.py found <repo> [--substep STEP/SUBSTEP]
+                                                  add the findings in .repo-audit/implement/found.json to the
+                                                  improvement report: bugs, fixes and other things seen on the way
     implement.py done <repo> "<text>"             close with a summary, after the last step
 
     implement.py answer <repo> '<json>'           record what the person said in the chat
@@ -32,7 +35,7 @@ from pathlib import Path
 
 from cases import Bad
 from guide import HERE, Guide, next_job, open_page, run_command
-from store import utf8
+from store import read, utf8
 
 
 def begin(guide: Guide, browser: bool) -> int:
@@ -55,10 +58,26 @@ def begin(guide: Guide, browser: bool) -> int:
     return code
 
 
+def take_found(guide: Guide, path: str) -> None:
+    """Add what Claude saw on the way to the improvement report, once its evidence holds. It needs no plan."""
+    if not guide.file("problems").is_file():
+        raise Bad("the audit did not show its findings yet; put it in findings.json instead")
+    source = guide.audit / "implement/found.json"
+    if not source.is_file():
+        raise Bad(".repo-audit/implement/found.json is missing")
+    check = subprocess.run([sys.executable, HERE / "check_findings.py", source, "--repo", guide.repo], capture_output=True, text=True, encoding="utf-8")
+    if check.returncode:
+        raise Bad(f"what was found does not pass the evidence check yet:\n{check.stdout}{check.stderr}")
+    data = read(source)
+    step, part = guide.plan.find(guide.plan.need(), path) if path else (None, None)
+    guide.add_found(data if isinstance(data, list) else data["findings"], f"while working on \"{part['title']}\"" if part else "while preparing the plan" if guide.plan.data else "while working on the evals")
+    source.unlink()
+
+
 def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["open", "questions", "next", "plan", "show", "say", "run", "built", "stuck", "undone", "done", "answer", "close"])
+    parser.add_argument("action", choices=["open", "questions", "next", "plan", "show", "say", "run", "built", "stuck", "undone", "found", "done", "answer", "close"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--no-browser", action="store_true")
@@ -119,13 +138,16 @@ def main() -> int:
                 plan.built(args.substep, args.summary, change)
             elif args.action == "stuck":
                 plan.stuck(args.substep or args.step, args.text)
+            elif args.action == "found":
+                take_found(guide, args.substep)
             elif args.action == "undone":
                 plan.undone(args.step)
             elif args.action == "done":
                 plan.close(args.text)
-            guide.update(message=args.text if args.action == "say" else "")
-        if args.action == "done":
-            subprocess.run([sys.executable, HERE / "build_report.py", guide.audit], check=True, stdout=subprocess.DEVNULL)
+            if args.action != "found":
+                guide.update(message=args.text if args.action == "say" else "")
+            if args.action != "say":
+                guide.report()
         if args.action == "built":
             left = subprocess.run(["git", "-C", guide.repo, "status", "--porcelain"], capture_output=True, text=True).stdout
             print("Recorded." + (f" These files are changed but not committed:\n{left}" if left.strip() else ""))

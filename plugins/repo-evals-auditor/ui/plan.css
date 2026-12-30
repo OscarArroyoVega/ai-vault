@@ -41,3 +41,6 @@ a{color:var(--orangeink);text-underline-offset:4px}
 .level{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:7px;font-weight:600;background:#fbe0d0;color:#8a3d1b}.level.error{background:#9c2f06;color:#fff}.level.fine{background:#d3e6d8;color:#0f4a32}
 .finds{list-style:none;margin:0;padding:0}.finds li{display:flex;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.finds li:first-child{border-top:0}
 @media(max-width:1000px){body.building .shell{grid-template-columns:minmax(0,1fr);gap:0}#plan{position:static;max-height:360px;margin-top:16px}}
+/* What a step may touch in the software, and the improvement report. */
+.touch{background:var(--peach);border-radius:10px;padding:10px 13px;margin:0 0 12px;font-size:14px}.touch p{margin:4px 0 0}
+.better{margin-top:14px}.better header{all:unset;display:flex;gap:13px;align-items:flex-start;margin-bottom:8px}.better header>div{flex:1}.better header h3,.better header p{margin:0}

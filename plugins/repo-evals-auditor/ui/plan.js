@@ -41,37 +41,60 @@ function planColumn() {
 /* ---- audit: what was found, and the way into the plan ---- */
 function planStrip() {
   const p = data.plan, now = active();
-  const [title, text, label] = {audit: ['Read the audit, then plan the work', 'Together we choose what to solve, and turn it into steps.', 'Start the plan'], asking: ['Your decisions are next', 'A few short questions, one at a time.', 'Go to the questions'],
+  const [title, text, label] = {audit: ['Read the audit, then plan the work', 'Together we choose what the plan covers, and turn it into steps.', 'Start the plan'], asking: ['Your decisions are next', 'A few short questions, one at a time.', 'Go to the questions'],
     planning: ['Claude is writing the plan', 'You approve it before anything changes.', 'Go to the plan'], approve: ['The plan is ready for you', 'Read it, change it or approve it.', 'Read the plan'],
     done: ['The plan is finished', 'Everything it added is in your repository.', 'See the summary']}[p.phase] || [now ? `Step ${now.number}: ${now.title}` : 'The plan', now ? mineNow(now) ? 'Your turn: ' + mineNow(now).title : PSTATE[now.state][0] : '', 'Go to the plan'];
   return el('div', {class: 'strip'}, el('div', {}, el('h3', {}, title), el('p', {class: 'soft'}, text)), main(label, () => go({tab: 'plan'})));
 }
-const auditChips = () => el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the audit', style: 'margin-bottom:16px'}, [['', 'Problems'], ['observe', 'What is recorded']].map(([k, name]) => el('button', {'aria-pressed': String((where.tab || '') === k), on: () => go(k ? {tab: k} : {})}, name)));
-// Beside one problem: where it stands in the plan. Only "not a problem" is still said here.
-function planPanel(f) {
-  const it = item(f), at = steps().flatMap(s => s.substeps.filter(x => (x.findings || []).includes(f.id)).map(x => [s, x])), key = 'aside ' + f.id, no = el('button', {on: () => send({finding: f.id, act: 'no', seen: it.state, note: drafted(key).note})}, 'Not a problem');
-  const set = () => { no.disabled = busy || !drafted(key).note.trim(); };
-  const early = data.plan.phase === 'audit', out = el('aside', {class: 'card side', id: 'panel'}, eye('In the plan'),
-    at.length ? [h(3, 'Solved in your plan'), at.map(([s, x]) => el('p', {}, el('button', {class: 'link', on: () => go({tab: 'plan', step: s.id})}, `Step ${s.number}, ${x.title}`)))]
-      : [h(3, {no: 'You said this is not a problem', later: 'Left for later'}[it.state] || (early ? 'Not planned yet' : 'Not in the plan')), it.note && el('p', {}, it.note), early && [el('p', {}, 'You choose on the Plan tab which problems the plan solves.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))]],
-    early && it.state !== 'no' && [el('hr', {style: 'border:0;border-top:1px solid var(--line);margin:18px 0'}), noteBox(key, 'Is it wrong? Say why.', set), el('div', {class: 'do'}, no)], error && el('p', {class: 'err', role: 'alert'}, error));
+const auditChips = () => el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the audit', style: 'margin-bottom:16px'}, [['', 'What was found'], ['observe', 'What is recorded'], ['improve', `Improvement report (${Object.keys(data.improve?.each || {}).length})`]].map(([k, name]) => el('button', {'aria-pressed': String((where.tab || '') === k), on: () => go(k ? {tab: k} : {})}, name)));
+// Beside one thing the audit found: where it goes from here. The person can only say that it is wrong.
+function foundPanel(f) {
+  const it = item(f), key = 'aside ' + f.id, say = (act, note) => send({finding: f.id, act, seen: it.state, note}), no = el('button', {on: () => say('no', drafted(key).note)}, 'Not a problem');
+  const set = () => { no.disabled = busy || !drafted(key).note.trim(); }, p = data.plan, early = !p || p.phase === 'audit';
+  const at = p ? steps().flatMap(s => s.substeps.filter(x => (x.findings || []).includes(f.id)).map(x => [s, x])) : [], where = at.map(([s, x]) => el('p', {}, el('button', {class: 'link', on: () => go({tab: 'plan', step: s.id})}, `Step ${s.number}, ${x.title}`)));
+  const run = el('code', {}, '/repo-evals-auditor:implement');
+  const body = it.state === 'no' ? [h(3, 'You said this is not a problem'), el('p', {}, it.note), el('div', {class: 'do'}, el('button', {disabled: busy, on: () => say('back', '')}, 'It is a problem after all'))]
+    : f.app ? [h(3, {planned: 'A test will show it', shown: 'A test shows it'}[it.state] || 'It is in the improvement report'), where, el('p', {}, it.state === 'shown' ? 'The test is marked as expected to fail. After your fix, remove that mark: the test has to pass without it.' : 'Neither the audit nor the plan changes what your software does. Fix it when you want, or give this entry to Claude Code.'),
+        el('div', {class: 'do'}, copyButton('Copy this entry', data.improve?.each[f.id]), el('button', {on: () => go({tab: 'improve'})}, 'Open the report'))]
+    : at.length ? [h(3, it.state === 'solved' ? 'Closed by your plan' : 'Your plan closes this gap'), where]
+    : [h(3, it.state === 'later' ? 'Left for later' : early ? 'Your plan can close this gap' : 'Not in the plan'), it.note && el('p', {}, it.note),
+        !p ? el('p', {}, 'The audit changes nothing. To close the gaps with a guided plan, run ', run, ' in Claude Code.') : early && [el('p', {}, 'You choose on the Plan tab which gaps the plan closes.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))]];
+  const out = el('aside', {class: 'card side', id: 'panel'}, eye(f.app ? 'The software itself' : 'Tests and evals'), body,
+    ['open', 'later'].includes(it.state) && (early || f.app) && [el('hr', {style: 'border:0;border-top:1px solid var(--line);margin:18px 0'}), noteBox(key, 'Is it wrong? Say why.', set), el('div', {class: 'do'}, no)], fails());
   set();
   return out;
+}
+
+/* ---- the improvement report: what was found in the software itself ---- */
+function copyButton(text, what) {
+  const b = el('button', {on: async () => { try { await navigator.clipboard.writeText(what); b.textContent = 'Copied'; } catch { b.textContent = 'Copying did not work'; } setTimeout(() => { b.textContent = text; }, 2000); }}, text);
+  return b;
+}
+const KINDS = [['Bugs', f => f.area === 'bug'], ['Missing safeguards', f => f.area === 'guardrail'], ['Other things found', f => f.area !== 'bug' && f.area !== 'guardrail']];
+function improveView() {
+  const mine = problems().filter(f => data.improve?.each[f.id]), when = f => f.found ? `Found ${f.found}` : 'Found by the audit';
+  return [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('Improvement report'), mine.length ? h(1, `${plural(mine.length, 'thing')} `, dim('to improve in the software itself')) : h(1, 'Nothing found ', dim('in the software itself')),
+      el('p', {}, 'Bugs, missing safeguards and other things seen by the audit and while working on the plan. Nothing here was changed: the list is yours to use.'), el('p', {class: 'soft'}, 'Also as a file: ', el('code', {}, '.repo-audit/improve.md')), mine.length > 0 && el('div', {class: 'do'}, copyButton('Copy the whole report', data.improve.text))),
+    KINDS.map(([title, of]) => { const list = mine.filter(of); return list.length > 0 && el('section', {}, h(2, title), list.map(f => el('div', {class: 'card better'}, el('header', {}, num(f), el('div', {}, h(3, f.title), el('p', {class: 'soft'}, `${LEVEL[f.severity][0]} priority. ${when(f)}.`)), item(f).state === 'shown' && label(f)),
+      el('p', {}, f.why), el('p', {}, el('b', {}, 'Suggested fix: '), f.action), el('p', {class: 'soft'}, f.evidence.map(e => el('div', {}, el('code', {}, `${e.file}:${e.line}`)))),
+      el('div', {class: 'do'}, copyButton('Copy this entry', data.improve.each[f.id]), el('button', {on: () => go({id: f.id})}, 'See the evidence'))))); })];
 }
 
 /* ---- plan: choose, decide, approve, then step by step ---- */
 const waiting = (title, text, ...rest) => [el('section', {class: 'dark glow'}, eye('Plan'), h(1, title), el('p', {}, text), rest), fails()];
 function scopeView() {
   const d = draft.scope ||= {}, free = problems().filter(f => ['open', 'later'].includes(item(f).state)), calls = Object.entries(data.plan.names), key = 'scope note';
-  d.findings ||= data.plan.scope.length ? data.plan.scope : free.filter(f => item(f).state === 'open' && f.severity !== 'low').map(f => f.id);
+  const gaps = free.filter(f => !f.app), app = free.filter(f => f.app);
+  d.findings ||= data.plan.scope.length ? data.plan.scope : free.filter(f => item(f).state === 'open' && f.severity !== 'low' && !f.found).map(f => f.id);
   d.calls ||= data.plan.calls.length ? data.plan.calls : calls.slice(0, 1).map(([id]) => id);
   const box = (list, id, ...text) => { const c = el('input', {type: 'checkbox', on: () => { d[list] = c.checked ? [...d[list], id] : d[list].filter(x => x !== id); save(); set(); }}); c.checked = d[list].includes(id); return el('label', {class: 'choose'}, c, el('span', {}, text)); };
   const next = main('Continue to the questions', () => tell('begin', {scope: free.map(f => f.id).filter(id => d.findings.includes(id)), calls: calls.map(([id]) => id).filter(id => d.calls.includes(id)), note: drafted(key).note}));
-  const count = el('p', {class: 'soft'}), set = () => { const n = d.findings.length, m = d.calls.length; next.disabled = busy || !(n + m); count.textContent = `${plural(n, 'problem')} and ${plural(m, 'AI call')} chosen.`; };
+  const count = el('p', {class: 'soft'}), set = () => { const n = gaps.filter(f => d.findings.includes(f.id)).length, k = app.filter(f => d.findings.includes(f.id)).length, m = d.calls.length; next.disabled = busy || !(n + k + m); count.textContent = `${plural(n, 'gap')} to close, ${plural(k, 'problem')} to show with a test, ${plural(m, 'AI call')}.`; };
   const other = problems().length - free.length;
-  const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('First, the scope'), h(1, 'What should ', dim('this plan solve?')), el('p', {}, 'Nothing changes yet. After this come a few questions, then Claude writes the plan, and you approve it before anything is installed or edited.')),
+  const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('First, the scope'), h(1, 'What should ', dim('this plan cover?')), el('p', {}, 'The plan adds tracing, tests, datasets and evals. It does not change what your software does. After this come a few questions, then Claude writes the plan, and you approve it before anything is installed or edited.')),
     el('div', {class: 'work'}, el('div', {class: 'rest', style: 'grid-row:1/3'},
-        el('div', {class: 'card'}, eye('Problems from the audit'), h(3, 'Which ones to solve'), free.map(f => box('findings', f.id, el('span', {class: 'tag ' + f.severity}, LEVEL[f.severity][0]), f.title, el('span', {class: 'soft'}, f.fix || AREAS[f.area][0]))), !free.length && el('p', {}, 'No open problem is left.'), other > 0 && el('p', {class: 'soft', style: 'margin-top:12px'}, `${plural(other, 'problem')} already solved, under way or set aside.`)),
+        el('div', {class: 'card'}, eye('Tests, evals and data'), h(3, 'Which gaps to close'), gaps.map(f => box('findings', f.id, el('span', {class: 'tag ' + f.severity}, LEVEL[f.severity][0]), f.title, el('span', {class: 'soft'}, f.fix || AREAS[f.area][0]))), !gaps.length && el('p', {}, 'No open gap is left.'), other > 0 && el('p', {class: 'soft', style: 'margin-top:12px'}, `${plural(other, 'problem')} already solved, under way or set aside.`)),
+        app.length > 0 && el('div', {class: 'card'}, eye('The software itself'), h(3, 'Which problems to show with a test'), el('p', {}, 'These stay in the improvement report, and the plan does not fix them. For each one you tick, it adds a test that shows the problem and is marked as expected to fail. When you fix it later, that test proves it.'), app.map(f => box('findings', f.id, el('span', {class: 'tag ' + f.severity}, LEVEL[f.severity][0]), f.title))),
         calls.length > 0 && el('div', {class: 'card'}, eye('AI calls'), h(3, 'Which ones get tracing, a dataset and an eval'), el('p', {}, 'Start with the one whose mistakes hurt most. One done well teaches you how to do the others.'), calls.map(([id, name]) => box('calls', id, name, el('span', {class: 'soft'}, (data.observe?.calls || []).find(c => c.id === id)?.file || ''))))),
       el('aside', {class: 'card side'}, eye('Your scope'), count, noteBox(key, 'Anything Claude should know? (optional)', () => {}), el('div', {class: 'do'}, next), fails()))];
   set();
@@ -98,14 +121,17 @@ function askView() {
 const does = (title, list, code) => list.length > 0 && [el('b', {}, title), el('ul', {class: 'does', style: 'margin:4px 0 14px'}, list.map(x => el('li', {}, code ? el('code', {}, x) : x)))];
 const all = (s, key) => [...new Set(s.substeps.flatMap(x => x[key] || []))];
 const titles = x => (x.findings || []).map(problem).filter(Boolean);
-const solves = x => titles(x).length > 0 && el('p', {class: 'soft'}, 'Solves ', titles(x).map((f, i) => [i > 0 && ', ', el('button', {class: 'link', on: () => go({id: f.id})}, f.title)]));
+const listed = (text, list) => list.length > 0 && el('p', {class: 'soft'}, text, list.map((f, i) => [i > 0 && ', ', el('button', {class: 'link', on: () => go({id: f.id})}, f.title)]));
+const solves = x => [listed('Closes ', titles(x).filter(f => !f.app)), listed('Shows with a test, without fixing it: ', titles(x).filter(f => f.app))];
+// The only files of the software that a substep may touch, each with the reason why the software still does the same.
+const touches = x => Object.keys(x.app || {}).length > 0 && el('div', {class: 'touch'}, el('b', {}, 'Touches files of your software'), Object.entries(x.app).map(([f, why]) => el('p', {}, el('code', {}, f), ' ', why)));
 function draftView() {
   const p = data.plan, key = 'plan' + p.since, revise = el('button', {on: () => tell('revise', {note: drafted(key).note})}, 'Ask for changes'), set = () => { revise.disabled = busy || !drafted(key).note.trim(); };
-  const left = Object.entries(p.left_out), installs = steps().flatMap(s => all(s, 'installs'));
+  const left = Object.entries(p.left_out), installs = steps().flatMap(s => all(s, 'installs')), touched = [...new Set(steps().flatMap(s => s.substeps.flatMap(x => Object.keys(x.app || {}))))];
   const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('A draft'), h(1, `${plural(steps().length, 'step')} `, dim('to approve')), el('p', {}, p.summary)),
-    el('div', {class: 'work'}, el('aside', {class: 'card side'}, eye('Your approval'), h(3, 'Is this the right plan?'), el('p', {}, 'Approving starts nothing yet. Each step asks again before it begins, and shows its result before the next one.'),
-        does('It would install', installs, true), noteBox(key, 'Want something different? Say what.', set), el('div', {class: 'do'}, main('Approve the plan', () => tell('approve'), {disabled: busy}), revise, el('button', {on: () => tell('rethink')}, 'Change my decisions')), fails()),
-      el('div', {class: 'rest', style: 'grid-row:1/3'}, steps().map(s => el('div', {class: 'card'}, eye(`Step ${s.number}`), h(2, s.title), el('p', {}, s.goal), s.substeps.map((x, i) => el('details', {}, el('summary', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'tag'}, 'you')), el('p', {}, x.what), solves(x), does('Files', x.files || [], true), does('Installs', x.installs || [], true), does('Commands', x.commands || [], true), does('Checks', x.checks.map(c => c.label)))))),
+    el('div', {class: 'work'}, el('aside', {class: 'card side'}, eye('Your approval'), h(3, 'Is this the right plan?'), el('p', {}, 'Approving starts nothing yet. Each step asks again before it begins, and shows its result before the next one.'), p.app_checked ? el('p', {}, touched.length ? `It does not change what your software does. It touches ${plural(touched.length, 'file')} of it, and says why in the steps marked “touches your software”.` : 'It changes no file of your software.') : el('div', {class: 'touch'}, el('b', {}, 'This draft is from an older version'), el('p', {}, 'It may change what your software does. Ask for changes below, so that Claude writes it again.')),
+        does('It would install', installs, true), noteBox(key, 'Want something different? Say what.', set), el('div', {class: 'do'}, main('Approve the plan', () => tell('approve'), {disabled: busy || !p.app_checked}), revise, el('button', {on: () => tell('rethink')}, 'Change my decisions')), fails()),
+      el('div', {class: 'rest', style: 'grid-row:1/3'}, steps().map(s => el('div', {class: 'card'}, eye(`Step ${s.number}`), h(2, s.title), el('p', {}, s.goal), s.substeps.map((x, i) => el('details', {}, el('summary', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'tag'}, 'you'), Object.keys(x.app || {}).length > 0 && el('span', {class: 'tag medium'}, 'touches your software')), el('p', {}, x.what), solves(x), touches(x), does('Files', x.files || [], true), does('Installs', x.installs || [], true), does('Commands', x.commands || [], true), does('Checks', x.checks.map(c => c.label)))))),
         left.length > 0 && el('div', {class: 'card'}, eye('Left out'), left.map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)))))];
   set();
   return out;
@@ -122,7 +148,7 @@ function subBox(s, x, i) {
   const redo = s.state === 'review' && x.who === 'claude', ask = redo && el('button', {on: () => tell('redo', {step: s.id, substep: x.id, seen: 'review', note: d.note})}, 'Ask for changes'), set = () => { if (ask) ask.disabled = busy || !d.note.trim(); };
   set();
   return el('div', {class: 'card sub' + (s.state === 'doing' && !x.ready && !turn && x.state !== 'doing' ? ' wait' : ''), id: 'sub-' + x.id}, el('header', {}, el('div', {}, eye(`${s.number}.${i + 1}${x.who === 'you' ? ', your part' : ''}`), h(3, x.title)), live && el('span', {class: 'state ' + (x.ready ? 'good' : turn ? 'you' : x.state === 'doing' ? 'busy' : 'off')}, x.ready ? x.who === 'you' ? 'Done' : 'Built' : turn ? 'Your turn' : x.state === 'doing' ? 'Under way' : 'Waiting')),
-    el('p', {}, x.summary || x.what), solves(x), x.change?.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + x.change.unplanned.join(', ')),
+    el('p', {}, x.summary || x.what), solves(x), touches(x), x.change?.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + x.change.unplanned.join(', ')),
     x.feature && live && x.who === 'you' && el('div', {class: 'do', style: 'margin-bottom:12px'}, main(`Open the data of ${callName(x.feature)}`, () => toData(x.feature))),
     el('ul', {class: 'pchecks'}, x.checks.map(line)),
     x.change && el('details', {style: 'margin-top:14px'}, el('summary', {}, 'What changed'), el('p', {class: 'soft'}, 'From git, commit ', el('code', {}, x.change.commit.slice(0, 10))), el('pre', {class: 'diff', tabindex: 0}, diffLines(x.change.diff)), x.change.cut && el('p', {}, 'The rest is too long to show. See it with git show.')),
@@ -158,7 +184,7 @@ function doneView() {
   const p = data.plan, skipped = steps().filter(s => s.state === 'skipped'), waived = steps().flatMap(s => s.substeps.flatMap(x => x.checks)).filter(c => c.state === 'waived');
   return [el('section', {class: 'dark glow'}, eye('Finished'), h(1, 'Your repository now has ', dim('what this plan set out to add')), el('p', {class: 'case'}, p.closing || 'Claude is writing the summary.'), p.viewer && el('p', {}, el('a', {href: p.viewer, target: '_blank', rel: 'noopener noreferrer', style: 'color:var(--salmon)'}, 'Open Phoenix'))),
     el('section', {class: 'facts'}, el('div', {}, eye('Done'), steps().filter(s => s.state === 'done').map(s => el('p', {}, el('button', {class: 'link', on: () => go({tab: 'plan', step: s.id})}, `${s.number}. ${s.title}`)))),
-      el('div', {}, eye('Still open'), skipped.map(s => el('p', {}, el('b', {}, s.title + ': '), s.note)), waived.map(c => el('p', {}, el('b', {}, c.label + ': '), c.value)), Object.entries(p.left_out).map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)), !skipped.length && !waived.length && !Object.keys(p.left_out).length && el('p', {}, 'Nothing.')))];
+      el('div', {}, eye('Still open'), Object.keys(data.improve?.each || {}).length > 0 && el('p', {}, el('button', {class: 'link', on: () => go({tab: 'improve'})}, `${plural(Object.keys(data.improve.each).length, 'thing')} to improve in the software itself`)), skipped.map(s => el('p', {}, el('b', {}, s.title + ': '), s.note)), waived.map(c => el('p', {}, el('b', {}, c.label + ': '), c.value)), Object.entries(p.left_out).map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)), !skipped.length && !waived.length && !Object.keys(p.left_out).length && !Object.keys(data.improve?.each || {}).length && el('p', {}, 'Nothing.')))];
 }
 function planView() {
   const {phase, since} = data.plan;
@@ -224,7 +250,7 @@ function planBody() {
   if (place() === 'plan') return planView();
   if (place() === 'data') return dataView();
   const f = where.id && problem(where.id);
-  return [planStrip(), ...(f ? problemView(f) : [auditChips(), ...(where.tab === 'observe' ? observeView() : homeView())])];
+  return [planStrip(), ...(f ? problemView(f) : [auditChips(), ...(where.tab === 'observe' ? observeView() : where.tab === 'improve' ? improveView() : homeView())])];
 }
 function planTabs() {
   const p = data.plan, now = active(), you = {audit: true, asking: p.asked, approve: true}[p.phase] || now && (PSTATE[now.state][1] === 'you' || !!mineNow(now)), wants = (data.features || []).some(f => ['script', 'stuck'].includes(f.state)) || !!(now && mineNow(now)?.feature);

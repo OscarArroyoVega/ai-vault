@@ -5,9 +5,10 @@ description: Guides a person, on a local page, from recorded AI answers to an ev
 
 # Evaluate one AI feature
 
-This is the second half of the audit skill, for someone who already knows which feature they care about. The rules, the commands and the meaning of `<guide>`, `<scripts>` and `<repo>` are in [the audit skill](../audit/SKILL.md); read it first. All of its rules apply.
+This is for someone who already knows which feature they care about and does not want a whole plan. The commands and the meaning of `<guide>`, `<scripts>` and `<repo>` are in [the audit skill](../audit/SKILL.md); read it first. Its rules apply, except that files outside `.repo-audit/` may change for one purpose, tracing and the eval, and only after the person approved that plan on the page. Do not fix what is wrong in the software itself: add it to the improvement report with `python ${CLAUDE_PLUGIN_ROOT}/scripts/implement.py found <repo>`, as under "What you see on the way" in [building.md](../implement/references/building.md).
 
-1. If the guide was already used here and shows the problems, run `<guide> open <repo>` without `--new` and go to step 4.
-2. Otherwise do step 1, "Map", of the audit skill. Map only the feature the person named and what it uses, and give the same limit to the `observability-specialist`. There are no other specialists to start. If they named none, map the repository.
+1. If the guide was already used here and shows the problems, run `<guide> open <repo> --evaluate` without `--new` and go to step 4.
+2. Otherwise do step 1, "Map", of the audit skill, with `<guide> open <repo> --new --evaluate`. Map only the feature the person named and what it uses, and give the same limit to the `observability-specialist`. There are no other specialists to start. If they named none, map the repository.
 3. Skip the search for problems: save `{"findings": []}` in `.repo-audit/findings.json`, run `python <scripts>/audit_session.py finish <repo>` and `<guide> problems <repo>`.
-4. Tell the person in the chat that Observe shows what each AI call records, and that "Review its answers" starts the loop. Then take jobs from `<guide> next <repo>` as in step 3 of the audit skill, following [evaluating.md](../audit/references/evaluating.md) and [solving.md](../audit/references/solving.md), and end as in its step 4.
+4. Tell the person in the chat that Observe shows what each AI call records, and that "Review its answers" starts the loop. Then take one job at a time from `<guide> next <repo>` until it prints `{"do": "finish"}`: `collect`, `suggest` and `evaluate` are in [evaluating.md](../audit/references/evaluating.md), `plan`, `fix` and `undo` in [solving.md](../audit/references/solving.md).
+5. End with `<guide> done <repo> "<which branch holds the work, and what to do next>"`. Say what was built, what is still open and what could not be verified. Leave the page open and go on with `next`: the person can still judge answers or run the eval.
