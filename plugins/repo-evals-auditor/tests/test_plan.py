@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -454,3 +455,109 @@ def test_a_draft_of_an_older_version_cannot_be_approved(planning):
     planning.show(a_plan())
     planning.say("approve")
     assert planning.plan.view()["app_checked"] is True
+
+
+# ---- a clean context for each piece of work ----
+
+
+@pytest.fixture
+def row(planning):
+    """One step with a big substep, and small ones after it."""
+    big, small = {"files": ["a.py", "b.py", "c.py", "d.py"]}, {"files": ["tests/x.py"]}
+    planning.show({"summary": "The whole", "left_out": {"one": "small"}, "steps": [{"id": "setup", "title": "Setup", "goal": "It runs", "substeps": [
+        sub("big", findings=["two"], feature="pay-chat", **big), *(sub(f"s{i}", **small) for i in range(1, 6))]}]})
+    planning.say("approve")
+    planning.say("start", step="setup")
+    return planning
+
+
+def build(work, path, **more):
+    work.run(f"{path}/c")
+    work.plan.built(path, f"{path} works", work.guide.change(commit(work.repo, f"{path.split('/')[1]}.txt", "x\n"), "s"), **more)
+    return work.plan.goes_on(path)
+
+
+def test_the_waiting_conversation_gets_only_the_name_of_the_work(row):
+    short = json.loads(implement("next", row.repo, "--wait", 0).stdout)
+    assert (short["do"], short["substep"], short["title"]) == ("build", "setup/big", "big") and "step-builder" in short["how"]
+    assert not {"files", "checks", "what"} & set(short)
+    whole = json.loads(implement("job", row.repo).stdout)
+    assert whole["files"] == ["a.py", "b.py", "c.py", "d.py"] and whole["checks"] == [{"id": "c", "label": "It works", "by": "command", "state": "open"}]
+    assert (whole["goal of the plan"], whole["goal of the step"], whole["done before"]) == ("The whole", "It runs", [])
+    assert whole["decisions"]["Where?"] == "Docker" and "something else" in whole["decisions"].values()
+
+
+def test_a_new_helper_knows_what_the_one_before_it_learned(row):
+    refuse("at most 700", row.plan.built, "setup/big", "s", None, "x" * 701)
+    build(row, "setup/big", later="Phoenix runs on port 6007.")
+    job = row.plan.whole(row.guide.job())
+    assert job["substep"] == "setup/s1" and job["branch now"]
+    assert [(b["substep"], b["result"], b["for later"], len(b["commit"])) for b in job["done before"]] == [("setup/big", "setup/big works", "Phoenix runs on port 6007.", 10)]
+    assert "for later work: Phoenix runs on port 6007." in (row.repo / ".repo-audit/plan.md").read_text(encoding="utf-8")
+    row.run("setup/s1/c", 1)  # a helper that stops halfway leaves its results
+    assert row.plan.whole(row.guide.job())["checks"][0]["state"] == "failed"
+
+
+def test_small_substeps_share_a_helper_and_big_ones_do_not(row):
+    row.plan.hand_out(row.guide.job())
+    assert build(row, "setup/big") == ""  # big work ends a helper
+    row.plan.hand_out(row.guide.job())
+    assert [build(row, f"setup/s{i}") for i in (1, 2, 3)] == ["setup/s2", "setup/s3", ""]  # three in a row, then a new one
+    row.plan.hand_out(row.guide.job())
+    assert build(row, "setup/s4") == "setup/s5" and build(row, "setup/s5") == ""  # then the person looks at the step
+    assert row.job() is None and implement("job", row.repo).returncode == 3
+
+
+def test_a_step_to_change_or_undo_goes_to_a_helper_too(row):
+    for i in ("big", "s1", "s2", "s3", "s4", "s5"):
+        build(row, f"setup/{i}")
+    row.say("undo", step="setup")
+    job = row.guide.job()
+    assert row.plan.hand_out(job) == {"do": "undo-step", "step": "setup", "title": "Setup", "how": row.plan.hand_out(job)["how"]}
+    assert len(row.plan.whole(job)["commits"]) == 6 and row.plan.whole(job)["goal of the step"] == "It runs"
+
+
+def test_a_newer_wait_replaces_the_one_from_before_a_clear(approved):
+    old = subprocess.Popen([sys.executable, SCRIPTS / "implement.py", "next", approved.repo, "--wait", "25"], stdout=subprocess.PIPE, text=True)
+    beat = approved.guide.dir / "listening"
+    end = time.time() + 15
+    while time.time() < end and not (beat.is_file() and beat.read_text()):
+        time.sleep(0.1)
+    new = subprocess.Popen([sys.executable, SCRIPTS / "implement.py", "next", approved.repo, "--wait", "25"], stdout=subprocess.PIPE, text=True)
+    assert json.loads(old.communicate(timeout=20)[0])["do"] == "nothing" and old.returncode == 0
+    assert beat.is_file()  # the page still sees that Claude listens
+    approved.say("start", step="setup")
+    assert json.loads(new.communicate(timeout=20)[0])["substep"] == "setup/tool" and not beat.exists()
+
+
+def test_after_a_clear_claude_hears_that_a_plan_is_under_way(work):
+    def resume(folder):
+        done = subprocess.run([sys.executable, SCRIPTS / "resume.py"], input=json.dumps({"cwd": str(folder), "source": "clear"}), capture_output=True, text=True, timeout=20)
+        assert done.returncode == 0 and not done.stderr
+        return done.stdout
+    assert resume(work.repo) == "" and resume(work.repo.parent) == ""  # nothing was planned yet
+    work.ask()
+    work.say("begin", scope=["one"], calls=[])
+    (work.repo / "deep").mkdir()
+    assert "repo-evals-auditor:implement" in resume(work.repo / "deep") and str(work.repo) in resume(work.repo)
+    work.plan.save(work.plan.data | {"phase": "done", "closing": "bye"})
+    assert resume(work.repo) == ""
+    work.plan.path.write_text("{broken")
+    assert resume(work.repo) == ""
+
+
+def test_two_helpers_never_work_on_the_same_job(row):
+    assert "careful" not in row.plan.hand_out(row.guide.job())
+    row.plan.take(row.guide.job())  # the helper reads its job; then the person types /clear, and `next` runs again
+    assert "wait for it" in row.plan.hand_out(row.guide.job())["careful"]
+    data = row.plan.data
+    data["helper"]["at"] -= 3600
+    row.plan.save(data)
+    assert "given out twice" in row.plan.hand_out(row.guide.job())["careful"]
+    row.plan.stuck("setup/big", "What now?")
+    row.say("reply", step="setup", note="try the other way")
+    assert "careful" not in row.plan.hand_out(row.guide.job())  # the answer makes it a new try
+    row.run("setup/big/c")
+    assert "wait for it" in row.plan.hand_out(row.guide.job())["careful"]
+    build(row, "setup/big")
+    assert "careful" not in row.plan.hand_out(row.guide.job())

@@ -617,14 +617,24 @@ def ask_map(guide: Guide, wait: float) -> int:
     return NO_ANSWER
 
 
-def next_job(guide: Guide, wait: float) -> int:
+def next_job(guide: Guide, wait: float, short=lambda job: job) -> int:
     if guide.state()["phase"] == "map":
         raise Bad("show the problems first")
-    end, beat = time.time() + wait, guide.dir / "listening"
+    end, beat, mine = time.time() + wait, guide.dir / "listening", secrets.token_hex(8)
+    beat.write_text(mine)
+
+    def replaced() -> bool:
+        with contextlib.suppress(OSError):
+            return beat.read_text() not in (mine, "")
+        return False
+
     try:
         while True:
+            if replaced():  # after /clear, the conversation that started this command is gone, and a new one asks
+                print(json.dumps({"do": "nothing", "why": "a newer 'next' is waiting now, and it gets the job"}))
+                return 0
             if job := guide.job():
-                print(json.dumps(job, indent=1, ensure_ascii=False))
+                print(json.dumps(short(job), indent=1, ensure_ascii=False))
                 return 0
             if time.time() >= end:
                 print("Nothing was asked yet. Run the same command again to keep waiting.")
@@ -632,7 +642,8 @@ def next_job(guide: Guide, wait: float) -> int:
             beat.touch()  # tells the page that Claude will see a click at once
             time.sleep(0.3)
     finally:
-        beat.unlink(missing_ok=True)
+        if not replaced():
+            beat.unlink(missing_ok=True)
 
 
 def show_script(guide: Guide, args) -> None:

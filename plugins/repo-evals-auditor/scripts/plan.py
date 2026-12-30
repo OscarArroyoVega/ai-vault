@@ -29,6 +29,8 @@ COUNTS = {"good": False, "judged": True, "examples": True, "bad": True, "valid":
 GREEN = ("ok", "waived")
 OLD_DRAFT = "An older version of this plugin made this plan, and it may change what the software does."
 MOST_STEPS, MOST_CHECKS = 8, 35  # a longer plan is not finished; the rest waits for a next one
+IN_A_ROW, LATER = 3, 700  # small substeps that one helper may do, and the characters it may leave for the next helpers
+HELPED, AT_WORK = ("build", "change-step", "undo-step"), 20 * 60  # the jobs for a helper, and how long it may be silent at work
 # Documents, and the lists and settings of tools. They do not decide what the software does.
 BESIDE = re.compile(r"(^|/)(docs?|\.github|\.gitlab|\.circleci|\.vscode)/|\.(md|rst|txt|lock|sum|mod)$|(^|/)(\.git\w+|\.env\.(example|sample|template)|LICENSE|Makefile|"
                     r"package(-lock)?\.json|pnpm-lock\.yaml|pyproject\.toml|setup\.cfg|Pipfile|Cargo\.toml|Gemfile|tox\.ini|pytest\.ini|(docker-)?compose[^/]*\.ya?ml)$", re.I)
@@ -261,7 +263,7 @@ class Plan:
         if data["phase"] == "planning":
             return self.save(data | {"plan": plan, "phase": "approve", "app_checked": True, "since": time.time(), "note": ""})
         steps = {s["id"]: data["steps"][s["id"]] if s["id"] in fixed else {"state": "todo", "note": ""} for s in plan["steps"]}
-        data |= {"plan": plan, "steps": steps, "parts": {k: v for k, v in data["parts"].items() if k.split("/")[0] in fixed}}
+        data |= {"plan": plan, "steps": steps, "helper": None, "parts": {k: v for k, v in data["parts"].items() if k.split("/")[0] in fixed}}
         self.sort_findings(data)
         self.onward(data)
         self.save(data)
@@ -372,6 +374,8 @@ class Plan:
                 change = data["parts"].get(f"{step['id']}/{part['id']}", {}).get("change")
                 out += [f"- **{number}.{place} {part['title']}**" + (" (you)" if part["who"] == "you" else "") + (f", commit {change['commit'][:10]}" if change else "")]
                 out += [f"  - touches `{f}` of the software: {why}" for f, why in (part.get("app") or {}).items()]
+                if later := data["parts"].get(f"{step['id']}/{part['id']}", {}).get("later"):
+                    out.append(f"  - for later work: {later}")
                 out += [f"  - {box[c['state']]} {c['label']}" + (f": {c['value']}" if c["value"] else "") for c in self.checks(data, step["id"], part)]
             out.append("")
         if left := data["plan"].get("left_out"):
@@ -422,6 +426,70 @@ class Plan:
                     k: v for k, v in (("note for the step", step.get("note")), ("note", own.get("note")), ("you asked", own.get("asked")), ("commits", own.get("commits"))) if v}
         return None
 
+    # Each substep is built with a clean context: `next` names the work, and a new helper reads all of it with `job`.
+
+    def hand_out(self, job: dict) -> dict:
+        """The work of a step in a few words. The conversation that waits for the person does not need the rest."""
+        if job["do"] not in HELPED:
+            return job
+        path, careful = job.get("substep") or job["step"], ""
+        with self.guide.locked():
+            data = self.data
+            helper = self.helper(data, path)
+            if helper["times"] >= 2:
+                careful = "This job was given out twice before and never finished. Start no other helper: tell the person what the last one reported, and ask with 'stuck'."
+            elif time.time() - helper["at"] < AT_WORK:
+                careful = f"A helper was busy with this job {(time.time() - helper['at']) / 60:.0f} minutes ago. If it may still be at work, wait for it: two at once would undo each other's changes."
+            data = data | {"row": 0, "helper": helper | {"times": helper["times"] + 1}}
+            self.save(data)
+        step, part = self.find(data, job["substep"]) if "substep" in job else (job["step"], None)
+        title = part["title"] if part else next(s["title"] for s in data["plan"]["steps"] if s["id"] == step)
+        return {"do": job["do"], "substep" if part else "step": job.get("substep", step), "title": title,
+                "how": "Do not do this here. Start a new step-builder agent, which reads the whole job with 'implement.py job'. "
+                       "If this session has no such agent, run 'implement.py job' with the repository and do the work yourself."} | ({"careful": careful} if careful else {})
+
+    @staticmethod
+    def helper(data: dict, path: str) -> dict:
+        """How often this job was given out, and when its helper last gave a sign. Finished work clears it."""
+        known = data.get("helper") or {}
+        return known if known.get("path") == path else {"path": path, "at": 0, "times": 0}
+
+    def take(self, job: dict) -> dict:
+        """A helper reads its job: remember that somebody is at work on it."""
+        if job["do"] in HELPED:
+            with self.guide.locked():
+                data = self.data
+                self.save(data | {"helper": self.helper(data, job.get("substep") or job["step"]) | {"at": time.time()}})
+        return self.whole(job)
+
+    def whole(self, job: dict) -> dict:
+        """Everything a helper with an empty context has to know about its job."""
+        data = self.data
+        if job["do"] not in HELPED:
+            return job
+        path = job.get("substep") or job["step"]
+        step = next(s for s in data["plan"]["steps"] if s["id"] == path.split("/")[0])
+        names = {q["id"]: q["question"] for q in self.questions(data)}
+        before = [{"substep": key, "result": own["summary"]} | {k: v for k, v in (("for later", own.get("later")), ("commit", (own.get("change") or {}).get("commit", "")[:10])) if v}
+                  for s in data["plan"]["steps"] for p in s["substeps"] if (own := data["parts"].get(key := f"{s['id']}/{p['id']}", {})).get("state") == "built"]
+        out = {k: v for k, v in job.items() if k != "answers"} | {
+            "goal of the step": step["goal"], "goal of the plan": data["plan"]["summary"], "branch now": self.guide.git("branch", "--show-current").strip(),
+            "decisions": {names.get(k, k): ". ".join(t for t in (a.get("option"), a.get("note")) if t) for k, a in data["answers"].items()}, "done before": before}
+        if "substep" in job:
+            part = self.find(data, path)[1]
+            out["checks"] = [{k: c[k] for k in ("id", "label", "by", "state")} for c in self.checks(data, step["id"], part)]
+        return out
+
+    def goes_on(self, path: str) -> str:
+        """The next substep, if the helper that built this one can do it as well: both are small, and in the same step."""
+        def small(part: dict) -> bool:
+            return not part.get("installs") and not part.get("app") and len(part.get("files", [])) <= 3 and len(part["checks"]) <= 2
+        data, job = self.data, self.guide.job() or {}
+        after = job.get("substep", "")
+        if after.split("/")[0] != path.split("/")[0] or data.get("row", 0) >= IN_A_ROW:
+            return ""
+        return after if small(self.find(data, path)[1]) and small(self.find(data, after)[1]) else ""
+
     def building(self, path: str) -> tuple[dict, str, dict]:
         data = self.need("work")
         step, part = self.find(data, path)
@@ -443,11 +511,14 @@ class Plan:
         runs = own.setdefault("runs", {}).setdefault(name, [])
         runs.append(run)
         del runs[:-6]
+        data["helper"] = self.helper(data, path) | {"at": time.time()}
         self.save(data)
         return self.check(data, path, part, check)["state"]
 
-    def built(self, path: str, summary: str, change: dict | None) -> None:
+    def built(self, path: str, summary: str, change: dict | None, later: str = "") -> None:
         data, step, part = self.building(path)
+        if len(later) > LATER:
+            raise Bad(f"--later has {len(later)} characters, and at most {LATER} are kept; leave out what the code or the plan already says")
         if not summary:
             raise Bad("say in --summary what was done, in plain words")
         bad = [c["id"] for c in self.checks(data, step, part) if c["by"] == "command" and c["state"] not in GREEN]
@@ -472,8 +543,8 @@ class Plan:
             own["change"] = change
         elif part.get("files") and not own.get("change"):
             raise Bad("the plan names files for this substep; give the --commit, or --no-change if none was needed")
-        own |= {"state": "built", "summary": summary, "since": time.time(), "note": "", "question": "", "asked": ""}
-        self.save(data)
+        own |= {"state": "built", "summary": summary, "later": later, "since": time.time(), "note": "", "question": "", "asked": ""}
+        self.save(data | {"row": data.get("row", 0) + 1, "helper": None})
 
     def stuck(self, path: str, question: str) -> None:
         data = self.need("work")
@@ -485,7 +556,7 @@ class Plan:
         else:
             raise Bad("give --substep step/substep, or --step for a step you are changing or undoing")
         own |= {"question": question, "note": "", "asked": ""}
-        self.save(data)
+        self.save(data | {"helper": None})
 
     def close(self, text: str) -> None:
         self.save(self.need("done") | {"closing": text})
@@ -500,7 +571,7 @@ class Plan:
             if key == step:
                 data["steps"][key] = {"state": "ready", "note": "", "since": time.time()}
         data["parts"] = {k: v for k, v in data["parts"].items() if k.split("/")[0] != step}
-        self.save(data)
+        self.save(data | {"helper": None})
 
     # ---- the person's side ----------------------------------------------------------------
 

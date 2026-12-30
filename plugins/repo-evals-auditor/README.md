@@ -39,6 +39,8 @@ After an audit, `/repo-evals-auditor:implement` turns it into working tracing, t
 
 The first step is the setup: OpenTelemetry, and [Arize Phoenix](https://arize.com/docs/phoenix) to look at the recorded calls, in Docker or as a local program, as you choose. You can also keep the tracing you have, or use a Phoenix that already runs. A check turns green only when a command really gave the right result, when you ticked it, or when your own data reached the number. The plan is also a list in `.repo-audit/plan.md`.
 
+Each substep is built by a new helper with an empty context, because long conversations make the work worse. It gets the substep, your answers and the results so far, and leaves a short note for the next one. Small substeps in a row share a helper. Your own conversation only coordinates, so it stays short. After you approve the plan, you can type `/clear` once and then "continue the plan": everything is saved. Claude Code does not let a plugin type `/clear` for you.
+
 For a bug that the audit found, the plan can add a test that shows it. That test is marked as expected to fail, so your suite stays green. Fix the bug when you want, remove the mark, run the eval again and compare it with the first score.
 
 The work goes to a new branch, one commit for each part. Nothing is pushed or merged. You can also answer in the chat, for example when Claude Code runs on another machine. If Claude Code was closed, write "continue the audit", or "continue the plan".
@@ -62,7 +64,7 @@ It does not yet add new user answers to a dataset by itself, or compare prompts 
 
 The page runs on your computer only (`127.0.0.1`), needs the key in its address, and loads nothing from the internet. It stops after 12 hours unused.
 
-`plan.py` keeps the plan in the same way: it refuses a plan with a gap, such as a gap without a step, an install without a version or outside the setup, and any work in a step you did not start. It also refuses a plan or a commit that changes a file of your software, unless the plan says why your users notice nothing. It can see which file changed, not what the change does, so do review each diff. `phoenix.py` checks that calls really arrive in Phoenix, and prints which fields they have, never the texts.
+`resume.py` is a hook that runs after `/clear` and after Claude Code shortens a long conversation, and tells Claude that a plan is under way. `plan.py` keeps the plan in the same way as the guide: it refuses a plan with a gap, such as a gap without a step, an install without a version or outside the setup, and any work in a step you did not start. It also refuses a plan or a commit that changes a file of your software, unless the plan says why your users notice nothing. It can see which file changed, not what the change does, so do review each diff. `phoenix.py` checks that calls really arrive in Phoenix, and prints which fields they have, never the texts.
 
 While the audit part runs, a hook blocks file edits outside `.repo-audit/`. Shell commands are not blocked, so the audit also compares every file before and after and reports any change. If an audit is interrupted, run `python scripts/audit_session.py finish <repo>`; the block also expires after three hours. After that, keeping to the approved plan is an instruction to Claude, not a technical barrier, so do review each diff.
 

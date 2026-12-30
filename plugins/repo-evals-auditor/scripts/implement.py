@@ -3,7 +3,9 @@
 
     implement.py open <repo> [--no-browser]       start the site on the finished audit and print its address
     implement.py questions <repo>                 show .repo-audit/implement/questions.json
-    implement.py next <repo> [--wait 540]         wait for the next job and print it as JSON
+    implement.py next <repo> [--wait 540]         wait for the next job and print it as JSON; the work of a step
+                                                  comes in a few words, for a helper that reads it whole with:
+    implement.py job <repo>                       print the present job with all that a clean context needs
     implement.py plan <repo>                      show .repo-audit/implement/plan.json for approval
     implement.py show <repo>                      print the index of the plan, with the state of each check
 
@@ -12,7 +14,8 @@ During an approved step:
     implement.py run <repo> --check STEP/SUBSTEP/CHECK [--should-fail] -- <command>
                                                   run a check and record its real result
     implement.py built <repo> --substep STEP/SUBSTEP --summary "<text>" (--commit SHA | --no-change)
-                                                  a substep is finished
+             [--later "<text>"]                   a substep is finished; --later is what other substeps must know
+                                                  and cannot see in the code, such as a port or a command that works
     implement.py stuck <repo> "<question>" (--substep STEP/SUBSTEP | --step STEP)
                                                   ask the person something before going on
     implement.py undone <repo> --step STEP        a step was undone as asked
@@ -34,7 +37,7 @@ import sys
 from pathlib import Path
 
 from cases import Bad
-from guide import HERE, Guide, next_job, open_page, run_command
+from guide import HERE, NO_ANSWER, Guide, next_job, open_page, run_command
 from store import read, utf8
 
 
@@ -77,7 +80,7 @@ def take_found(guide: Guide, path: str) -> None:
 def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["open", "questions", "next", "plan", "show", "say", "run", "built", "stuck", "undone", "found", "done", "answer", "close"])
+    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "show", "say", "run", "built", "stuck", "undone", "found", "done", "answer", "close"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--no-browser", action="store_true")
@@ -85,6 +88,7 @@ def main() -> int:
     parser.add_argument("--substep", default="")
     parser.add_argument("--step", default="")
     parser.add_argument("--summary", default="")
+    parser.add_argument("--later", default="")
     parser.add_argument("--commit")
     parser.add_argument("--no-change", action="store_true")
     parser.add_argument("--should-fail", action="store_true")
@@ -101,7 +105,14 @@ def main() -> int:
             return begin(guide, not args.no_browser)
         if args.action == "next":
             plan.need()
-            return next_job(guide, args.wait)
+            return next_job(guide, args.wait, plan.hand_out)
+        if args.action == "job":
+            plan.need()
+            if not (job := guide.job()):
+                print("There is no work now: it is the person's turn.")
+                return NO_ANSWER
+            print(json.dumps(plan.take(job), indent=1, ensure_ascii=False))
+            return 0
         if args.action == "show":
             data = plan.need()
             print(plan.index(data) if data["plan"] else f"No plan yet. The person is at: {data['phase']}.")
@@ -135,7 +146,7 @@ def main() -> int:
             elif args.action == "plan":
                 plan.show()
             elif args.action == "built":
-                plan.built(args.substep, args.summary, change)
+                plan.built(args.substep, args.summary, change, args.later)
             elif args.action == "stuck":
                 plan.stuck(args.substep or args.step, args.text)
             elif args.action == "found":
@@ -151,6 +162,8 @@ def main() -> int:
         if args.action == "built":
             left = subprocess.run(["git", "-C", guide.repo, "status", "--porcelain"], capture_output=True, text=True).stdout
             print("Recorded." + (f" These files are changed but not committed:\n{left}" if left.strip() else ""))
+            print(f"Go on with {after}, which is small too: run 'job' again." if (after := plan.goes_on(args.substep)) else
+                  "A helper stops here and reports. The next work gets a new helper with a clean context.")
         elif args.action != "say":
             print("Shown to the person.")
         return 0
