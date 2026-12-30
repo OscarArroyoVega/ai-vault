@@ -15,6 +15,7 @@ from pathlib import Path
 
 from cases import Bad, Feature, features
 from check_findings import for_app
+from diagram import faults
 from find_llm_calls import redact
 from scan_repo import EVAL_PATH, TEST_DIR, TEST_FILE
 from store import read, write
@@ -260,13 +261,30 @@ class Plan:
                 errors.append("the finished steps stay in the same order")
         if errors:
             raise Bad("the plan cannot be shown yet:\n" + "\n".join(errors))
+        diagram = self.drawn(plan, data)
         if data["phase"] == "planning":
-            return self.save(data | {"plan": plan, "phase": "approve", "app_checked": True, "since": time.time(), "note": ""})
+            return self.save(data | {"plan": plan, "diagram": diagram, "draw": 0, "phase": "approve", "app_checked": True, "since": time.time(), "note": ""})
         steps = {s["id"]: data["steps"][s["id"]] if s["id"] in fixed else {"state": "todo", "note": ""} for s in plan["steps"]}
-        data |= {"plan": plan, "steps": steps, "helper": None, "parts": {k: v for k, v in data["parts"].items() if k.split("/")[0] in fixed}}
+        data |= {"plan": plan, "diagram": diagram, "steps": steps, "helper": None, "parts": {k: v for k, v in data["parts"].items() if k.split("/")[0] in fixed}}
         self.sort_findings(data)
         self.onward(data)
         self.save(data)
+
+    def drawn(self, plan: dict, data: dict) -> dict | None:
+        """The diagrams of a plan, from diagram.json. A plan that is under way without any can stay so."""
+        diagram = read(self.guide.audit / "implement/diagram.json") or data.get("diagram")
+        if diagram is None and data["phase"] != "planning":
+            return None
+        if errors := faults(diagram, plan, (read(self.guide.file("map")) or {}).get("systems", [])):
+            raise Bad("the plan is right, but its diagrams in .repo-audit/implement/diagram.json are not yet:\n" + "\n".join(errors))
+        return {"pieces": diagram["pieces"], "links": diagram["links"]}
+
+    def show_diagram(self) -> None:
+        """Diagrams for a plan that is shown already."""
+        data = self.need("approve", "work", "done")
+        if not (self.guide.audit / "implement/diagram.json").is_file():
+            raise Bad(".repo-audit/implement/diagram.json is missing")
+        self.save(data | {"diagram": self.drawn(data["plan"], data), "draw": 0})
 
     def sort_findings(self, data: dict) -> None:
         """Problems in the plan are solved there, and not at the same time one by one."""
@@ -345,7 +363,8 @@ class Plan:
         data = self.data
         if data is None:
             return None
-        out = {k: data[k] for k in ("phase", "since", "scope", "calls", "note", "skipped", "answers")} | {"closing": data.get("closing", ""), "app_checked": bool(data.get("app_checked"))}
+        out = {k: data[k] for k in ("phase", "since", "scope", "calls", "note", "skipped", "answers")} | {"closing": data.get("closing", ""), "app_checked": bool(data.get("app_checked")),
+               "diagram": data.get("diagram"), "draw": bool(data.get("draw"))}
         out |= {"questions": self.questions(data), "asked": data["questions"] is not None, "names": self.calls(), "steps": [], "left_out": {}, "summary": "", "viewer": ""}
         if data["plan"]:
             out |= {"summary": data["plan"]["summary"], "left_out": data["plan"].get("left_out") or {}, "viewer": data["plan"].get("viewer") or ""}
@@ -401,6 +420,9 @@ class Plan:
         said = {**self.scope(data), "answers": {q["id"]: {"question": q["question"]} | data["answers"].get(q["id"], {}) for q in self.questions(data)}}
         if data["phase"] == "planning":
             return data["since"], {"do": "write-plan", **said, "note": data["note"]}
+        if data.get("draw"):
+            return data["draw"], {"do": "draw", "how": "Write .repo-audit/implement/diagram.json for the plan that 'implement.py show' prints, as under 'The diagrams' in "
+                                  "references/planning.md of the implement skill, and show it with 'implement.py diagram'."}
         if data["phase"] == "done" and not data.get("closing"):
             return time.time(), {"do": "close"}
         if data["phase"] != "work":
@@ -608,6 +630,8 @@ class Plan:
                      "base": self.guide.git("rev-parse", "HEAD").strip()}
             self.sort_findings(data)
             self.onward(data)
+        elif act == "draw" and phase in ("approve", "work", "done"):
+            data["draw"] = time.time()
         elif phase in ("work", "done") and body.get("step") in data["steps"]:
             self.record_step(data, act, body, note)
         else:

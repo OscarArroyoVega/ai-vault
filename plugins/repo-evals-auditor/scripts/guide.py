@@ -64,8 +64,8 @@ from store import patient, read, utf8, write
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parent / "ui/guide.html"
 FILES = {f"/fonts/{font.name}": (font, "font/woff2") for font in (HERE.parent / "ui/fonts").glob("*.woff2")} | {
-    "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
-PAGE_VERSION = 2  # a page that is still open from an older version of the plugin is replaced
+    "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
+PAGE_VERSION = 3  # a page that is still open from an older version of the plugin is replaced
 # What the audit found is only read. The person can say that something is not a problem, and take that back.
 FOUND = {"open": {"no": "no"}, "later": {"no": "no"}, "no": {"back": "open"}}
 # Work the person asked for: tracing, an eval, a grader. Where it can be, and what is possible there. The value is the next place.
@@ -181,7 +181,15 @@ class Guide:
         return {"page": PAGE_VERSION, "repo": self.repo.name, "state": self.state(), "map": read(self.file("map")),
                 "findings": [f | {"app": for_app(f)} for f in findings], "items": items, "improve": improvements(self.audit, findings, items),
                 "observe": read(self.file("observe")), "features": [f.view() for f in features(self.repo)], "plan": self.plan.view(),
-                "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6}
+                "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6, "seen": self.seen()}
+
+    def seen(self) -> float:
+        """When something last changed here. While Claude works, each of its commands leaves such a sign."""
+        times = [0.0]
+        for file in self.dir.glob("*.json"):
+            with contextlib.suppress(OSError):
+                times.append(file.stat().st_mtime if file.name != "server.json" else 0)
+        return round(max(times), 1)
 
     def context(self, evidence: dict) -> dict:
         """The quoted line with its neighbours, read from the file itself."""

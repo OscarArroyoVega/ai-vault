@@ -11,6 +11,9 @@ const active = () => steps().find(s => !['todo', 'done', 'skipped', 'draft'].inc
 const chosen = () => steps().find(s => s.id === where.step) || active() || steps()[0];
 const green = c => c.state === 'ok' || c.state === 'waived';
 const onYou = p => p.who === 'you' && !p.ready;
+// The part that Claude is busy with now, and since when.
+const atWork = s => s && s.state === 'doing' && !mineNow(s) ? s.substeps.find(x => !x.ready) : null;
+const startedAt = s => Math.max(s.since || 0, ...s.substeps.map(x => x.ready || x.note ? x.since || 0 : 0));
 const tell = (plan, more = {}) => send({plan, ...more});
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const callName = id => data.plan.names[id] || id;
@@ -25,15 +28,18 @@ function planColumn() {
   const p = data.plan, all = steps().flatMap(s => s.substeps.flatMap(x => x.checks)), ok = all.filter(c => c.state === 'ok').length, now = active();
   const head = [el('div', {class: 'phead'}, eye('Plan'), all.length > 0 && el('span', {class: 'soft'}, p.phase === 'approve' ? 'draft' : `${ok} of ${plural(all.length, 'check')}`)),
     el('div', {class: 'meter', role: 'img', 'aria-label': `${ok} of ${all.length} checks are green`}, el('span', {style: `width:${all.length ? ok / all.length * 100 : 0}%`}))];
-  if (!all.length) return [...head, el('div', {class: 'pempty'}, el('b', {}, PHASES[p.phase]), el('p', {class: 'soft'}, 'Empty for now. Your plan is written here after you have made the decisions, and its checks turn green as the work is done.'), [1, 2, 3, 4, 5].map(() => el('i')))];
+  const writing = p.phase === 'planning' || p.phase === 'asking' && !p.asked;
+  if (!all.length) return [...head, el('div', {class: 'pempty' + (writing ? ' writing' : '')}, writing && el('span', {class: 'here'}, spinner(), 'Claude is working here'), el('b', {}, PHASES[p.phase]), el('p', {class: 'soft'}, 'Empty for now. Your plan is written here after you have made the decisions, and its checks turn green as the work is done.'), [1, 2, 3, 4, 5].map(() => el('i')))];
   const current = where.tab === 'plan' && (p.phase !== 'done' || where.step) && chosen();
   return [...head, el('ol', {class: 'psteps'}, steps().map(s => {
       const checks = s.substeps.flatMap(x => x.checks), good = checks.filter(green).length, open = unfolded.get(s.id) ?? (p.phase === 'approve' ? false : s === (now || current));
-      const kind = s.state === 'draft' ? 'draft' : s === now ? 'cur' : s.state;
+      const busy = s === now && PSTATE[s.state][1] === 'busy' && !mineNow(s), mine = s === now && !busy, doing = atWork(s);
+      const kind = s.state === 'draft' ? 'draft' : s === now ? 'cur ' + (busy ? 'busy' : 'you') : s.state;
       return el('li', {class: kind}, el('button', {class: 'pline', 'aria-current': s === current && 'step', 'aria-expanded': String(!!open), on: () => { unfolded.set(s.id, where.tab === 'plan' && s === current ? !open : true); go({tab: 'plan', step: s.id}); }},
-          el('span', {class: 'pnum'}, s.state === 'done' ? '✓' : s.number), el('span', {}, s.title, el('small', {}, s.state === 'done' || s.state === 'skipped' ? PSTATE[s.state][0] : `${good} of ${plural(checks.length, 'check')}`))),
-        open && el('ol', {class: 'psubs'}, s.substeps.map((x, i) => el('li', {class: 'psub' + (s === now && !x.ready && s.substeps.slice(0, i).every(y => y.ready) ? ' cur' : '')}, el('b', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'soft'}, ' (you)')), el('ul', {class: 'pchecks'}, x.checks.map(c => pcheck(c)))))));
+          el('span', {class: 'pnum'}, s.state === 'done' ? '✓' : s.number, busy && spinner()), el('span', {}, s.title, el('small', {}, s.state === 'done' || s.state === 'skipped' ? PSTATE[s.state][0] : `${good} of ${plural(checks.length, 'check')}`, busy && ' · Claude is working', mine && ' · your turn'))),
+        open && el('ol', {class: 'psubs'}, s.substeps.map((x, i) => el('li', {class: 'psub' + (x === doing ? ' busy' : s === now && x === mineNow(s) ? ' you' : '')}, x === doing ? el('span', {class: 'here'}, spinner(), 'Claude is working here') : s === now && x === mineNow(s) && el('span', {class: 'here'}, 'Your turn'), el('b', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'soft'}, ' (you)')), el('ul', {class: 'pchecks'}, x.checks.map(c => pcheck(c)))))));
     })),
+    p.diagram && p.phase !== 'approve' && el('div', {class: 'pfoot'}, el('button', {class: 'link', on: () => go({tab: 'plan', step: 'picture'})}, 'See the plan in your system')),
     p.viewer && p.phase !== 'approve' && el('div', {class: 'pfoot'}, el('a', {href: p.viewer, target: '_blank', rel: 'noopener noreferrer'}, 'Open Phoenix')),
     p.phase !== 'approve' && el('div', {class: 'pfoot soft'}, 'Also as a list in ', el('code', {}, '.repo-audit/plan.md'))];
 }
@@ -81,7 +87,7 @@ function improveView() {
 }
 
 /* ---- plan: choose, decide, approve, then step by step ---- */
-const waiting = (title, text, ...rest) => [el('section', {class: 'dark glow'}, eye('Plan'), h(1, title), el('p', {}, text), rest), fails()];
+const waiting = (title, text, ...rest) => [el('section', {class: 'dark glow atwork'}, spinner('big'), eye('Plan'), h(1, title), el('p', {}, text), rest), fails()];
 function scopeView() {
   const d = draft.scope ||= {}, free = problems().filter(f => ['open', 'later'].includes(item(f).state)), calls = Object.entries(data.plan.names), key = 'scope note';
   const gaps = free.filter(f => !f.app), app = free.filter(f => f.app);
@@ -129,9 +135,10 @@ function draftView() {
   const p = data.plan, key = 'plan' + p.since, revise = el('button', {on: () => tell('revise', {note: drafted(key).note})}, 'Ask for changes'), set = () => { revise.disabled = busy || !drafted(key).note.trim(); };
   const left = Object.entries(p.left_out), installs = steps().flatMap(s => all(s, 'installs')), touched = [...new Set(steps().flatMap(s => s.substeps.flatMap(x => Object.keys(x.app || {}))))];
   const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('A draft'), h(1, `${plural(steps().length, 'step')} `, dim('to approve')), el('p', {}, p.summary)),
+    planPicture(),
     el('div', {class: 'work'}, el('aside', {class: 'card side'}, eye('Your approval'), h(3, 'Is this the right plan?'), el('p', {}, 'Approving starts nothing yet. Each step asks again before it begins, and shows its result before the next one.'), p.app_checked ? el('p', {}, touched.length ? `It does not change what your software does. It touches ${plural(touched.length, 'file')} of it, and says why in the steps marked “touches your software”.` : 'It changes no file of your software.') : el('div', {class: 'touch'}, el('b', {}, 'This draft is from an older version'), el('p', {}, 'It may change what your software does. Ask for changes below, so that Claude writes it again.')),
         does('It would install', installs, true), noteBox(key, 'Want something different? Say what.', set), el('div', {class: 'do'}, main('Approve the plan', () => tell('approve'), {disabled: busy || !p.app_checked}), revise, el('button', {on: () => tell('rethink')}, 'Change my decisions')), fails()),
-      el('div', {class: 'rest', style: 'grid-row:1/3'}, steps().map(s => el('div', {class: 'card'}, eye(`Step ${s.number}`), h(2, s.title), el('p', {}, s.goal), s.substeps.map((x, i) => el('details', {}, el('summary', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'tag'}, 'you'), Object.keys(x.app || {}).length > 0 && el('span', {class: 'tag medium'}, 'touches your software')), el('p', {}, x.what), solves(x), touches(x), does('Files', x.files || [], true), does('Installs', x.installs || [], true), does('Commands', x.commands || [], true), does('Checks', x.checks.map(c => c.label)))))),
+      el('div', {class: 'rest', style: 'grid-row:1/3'}, steps().map(s => el('div', {class: 'card', id: 'step-' + s.id, style: 'scroll-margin-top:130px'}, eye(`Step ${s.number}`), h(2, s.title), el('p', {}, s.goal), stepPicture(s, true), s.substeps.map((x, i) => el('details', {}, el('summary', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'tag'}, 'you'), Object.keys(x.app || {}).length > 0 && el('span', {class: 'tag medium'}, 'touches your software')), el('p', {}, x.what), solves(x), touches(x), does('Files', x.files || [], true), does('Installs', x.installs || [], true), does('Commands', x.commands || [], true), does('Checks', x.checks.map(c => c.label)))))),
         left.length > 0 && el('div', {class: 'card'}, eye('Left out'), left.map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)))))];
   set();
   return out;
@@ -147,7 +154,7 @@ function subBox(s, x, i) {
       c.runs?.length > 0 && el('li', {}, el('details', {class: 'runs'}, el('summary', {}, `What was run for: ${c.label}`), c.runs.map(r => [el('p', {}, el('span', {class: 'tag ' + (!r.code === !r.should_fail ? 'pass' : 'high')}, r.code ? r.should_fail ? 'Failed, as it should' : 'Failed' : r.should_fail ? 'Passed, but should have failed' : 'Passed'), el('code', {}, r.command)), el('pre', {class: 'diff', tabindex: 0}, r.output || '(no output)')])))]; };
   const redo = s.state === 'review' && x.who === 'claude', ask = redo && el('button', {on: () => tell('redo', {step: s.id, substep: x.id, seen: 'review', note: d.note})}, 'Ask for changes'), set = () => { if (ask) ask.disabled = busy || !d.note.trim(); };
   set();
-  return el('div', {class: 'card sub' + (s.state === 'doing' && !x.ready && !turn && x.state !== 'doing' ? ' wait' : ''), id: 'sub-' + x.id}, el('header', {}, el('div', {}, eye(`${s.number}.${i + 1}${x.who === 'you' ? ', your part' : ''}`), h(3, x.title)), live && el('span', {class: 'state ' + (x.ready ? 'good' : turn ? 'you' : x.state === 'doing' ? 'busy' : 'off')}, x.ready ? x.who === 'you' ? 'Done' : 'Built' : turn ? 'Your turn' : x.state === 'doing' ? 'Under way' : 'Waiting')),
+  return el('div', {class: 'card sub' + (x === atWork(s) ? ' live' : s.state === 'doing' && !x.ready && !turn ? ' wait' : ''), id: 'sub-' + x.id}, el('header', {}, el('div', {}, eye(`${s.number}.${i + 1}${x.who === 'you' ? ', your part' : ''}`), h(3, x.title)), live && el('span', {class: 'state ' + (x.ready ? 'good' : turn ? 'you' : x === atWork(s) ? 'busy' : 'off')}, x.ready ? x.who === 'you' ? 'Done' : 'Built' : turn ? 'Your turn' : x === atWork(s) ? 'Claude is working here' : 'Waiting')),
     el('p', {}, x.summary || x.what), solves(x), touches(x), x.change?.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + x.change.unplanned.join(', ')),
     x.feature && live && x.who === 'you' && el('div', {class: 'do', style: 'margin-bottom:12px'}, main(`Open the data of ${callName(x.feature)}`, () => toData(x.feature))),
     el('ul', {class: 'pchecks'}, x.checks.map(line)),
@@ -172,13 +179,13 @@ function stepPanel(s) {
   const mine = mineNow(s);
   if (mine) return panel(mine.title, el('p', {}, mine.what), mine.feature && el('div', {class: 'do'}, main('Open its data', () => toData(mine.feature))),
     mine.checks.filter(c => c.by === 'you' && !green(c)).map(c => el('div', {class: 'do'}, main(c.label, () => tick(s, `${mine.path}/${c.id}`, c), {disabled: busy}))), el('p', {class: 'soft', style: 'margin-top:12px'}, 'Claude goes on by itself once the checks of this part are green.'));
-  return panel(PSTATE[s.state][0], el('p', {}, data.state.message || 'This can take a few minutes. The checks turn green one by one.'), s.note && el('p', {}, el('b', {}, 'You said: '), s.note), el('p', {class: 'soft'}, 'If nothing moves for a long time, write "continue the plan" in Claude Code.'));
+  return panel(PSTATE[s.state][0], el('div', {class: 'live-now'}, spinner('big'), el('div', {}, el('b', {}, atWork(s)?.title || s.title), el('p', {class: 'soft'}, data.state.message || 'The checks turn green one by one.'))), el('p', {}, 'You have nothing to do now. This page says so when it is your turn.'), s.note && el('p', {}, el('b', {}, 'You said: '), s.note), el('p', {class: 'soft'}, 'If nothing moves for a long time, write "continue the plan" in Claude Code.'));
 }
-function stepView() {
-  const s = chosen(), at = steps().indexOf(s), move = n => steps()[at + n], [text, kind] = mineNow(s) ? ['Your turn', 'you'] : PSTATE[s.state];
-  return [el('div', {class: 'crumb'}, el('span', {class: 'soft'}, `Step ${s.number} of ${steps().length}`), el('div', {}, move(-1) && el('button', {on: () => go({tab: 'plan', step: move(-1).id})}, `← ${move(-1).title}`), move(1) && el('button', {on: () => go({tab: 'plan', step: move(1).id})}, `${move(1).title} →`))),
-    el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye(`Step ${s.number}`), h(1, s.title), el('p', {}, s.goal)), el('span', {class: 'state ' + kind, style: kind ? '' : 'color:var(--ink)'}, text)),
-    el('div', {class: 'work'}, stepPanel(s), el('div', {style: 'grid-row:1/3'}, s.substeps.map((x, i) => subBox(s, x, i))))];
+function stepView(ask) {
+  const s = chosen(), at = steps().indexOf(s), working = PSTATE[s.state][1] === 'busy' && !mineNow(s), move = n => steps()[at + n], [text, kind] = mineNow(s) ? ['Your turn', 'you'] : PSTATE[s.state];
+  return [ask && planPicture(), el('div', {class: 'crumb'}, el('span', {class: 'soft'}, `Step ${s.number} of ${steps().length}`), el('div', {}, move(-1) && el('button', {on: () => go({tab: 'plan', step: move(-1).id})}, `← ${move(-1).title}`), move(1) && el('button', {on: () => go({tab: 'plan', step: move(1).id})}, `${move(1).title} →`))),
+    el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye(`Step ${s.number}`), h(1, s.title), el('p', {}, s.goal)), el('span', {class: 'state ' + (working ? 'busy' : kind), style: kind ? '' : 'color:var(--ink)'}, text)),
+    el('div', {class: 'work'}, stepPanel(s), el('div', {style: 'grid-row:1/3'}, data.plan.diagram && el('div', {class: 'card', style: 'margin-bottom:14px'}, stepPicture(s, s.state === 'ready')), s.substeps.map((x, i) => subBox(s, x, i))))];
 }
 function doneView() {
   const p = data.plan, skipped = steps().filter(s => s.state === 'skipped'), waived = steps().flatMap(s => s.substeps.flatMap(x => x.checks)).filter(c => c.state === 'waived');
@@ -192,7 +199,8 @@ function planView() {
   if (phase === 'asking') return askView();
   if (phase === 'planning') return waiting('Claude is writing the plan', 'It reads the code each step touches and looks up current versions. This usually takes a few minutes, and nothing is changed.', data.plan.note && el('p', {class: 'soft'}, 'You asked: ', data.plan.note));
   if (phase === 'approve') return draftView();
-  return phase === 'done' && !where.step ? doneView() : stepView();
+  if (where.step === 'picture') return [planPicture(), el('div', {class: 'do'}, el('button', {on: () => go({tab: 'plan'})}, 'Back to the plan'))];
+  return phase === 'done' && !where.step ? [...doneView(), planPicture()] : stepView(!data.plan.diagram);
 }
 
 /* ---- data: annotate, look through, validate and score ---- */
@@ -259,16 +267,18 @@ function planTabs() {
 }
 // Whose turn it is, for the bar at the top: how it looks, what it says, and where it leads.
 function planStatus() {
-  const p = data.plan, now = active(), f = (data.features || []).find(x => ['script', 'stuck'].includes(x.state)), work = (data.features || []).find(x => x.state === 'collecting' || x.suggest || x.evaluate);
-  if (f) return ['you', `Your turn: the data of ${f.name}`, {tab: 'review', id: f.id}];
-  if (work) return ['busy', work.state === 'collecting' ? 'Claude is writing the export script' : work.suggest ? 'Claude is judging the cases' : 'Claude is running the eval'];
-  if (p.phase === 'audit') return ['you', 'Your turn: read the audit, then plan', {tab: 'plan'}];
-  if (p.phase === 'asking') return p.asked ? ['you', 'Your turn: decide', {tab: 'plan'}] : ['busy', 'Claude is preparing the questions'];
-  if (p.phase === 'planning') return ['busy', data.state.message || 'Claude is writing the plan'];
-  if (p.phase === 'approve') return ['you', 'Your turn: approve the plan', {tab: 'plan'}];
-  if (p.phase === 'done') return p.closing ? ['', 'The plan is finished'] : ['busy', 'Claude is writing the summary'];
+  const p = data.plan, now = active(), f = (data.features || []).find(x => ['script', 'stuck'].includes(x.state)), work = (data.features || []).find(x => x.state === 'collecting' || x.suggest || x.evaluate), said = data.state.message;
+  if (f) return ['you', `look at the data of ${f.name}`, {tab: 'review', id: f.id}];
+  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.suggest ? 'judging the cases' : 'running the eval'];
+  if (p.phase === 'audit') return ['you', 'read the audit, then start the plan', {tab: 'plan'}];
+  if (p.phase === 'asking') return p.asked ? ['you', 'a few decisions', {tab: 'plan'}] : ['busy', 'preparing the questions', null, p.since];
+  if (p.phase === 'planning') return ['busy', said || 'writing the plan', null, p.since];
+  if (p.draw) return ['busy', 'drawing the diagrams of the plan'];
+  if (p.phase === 'approve') return ['you', 'read the plan and approve it', {tab: 'plan'}];
+  if (p.phase === 'done') return p.closing ? ['', 'The plan is finished'] : ['busy', 'writing the summary'];
   if (!now) return ['', ''];
-  const mine = mineNow(now);
-  if (mine) return ['you', `Your turn: ${mine.title}`, mine.feature ? {tab: dataTab(mine.feature), id: mine.feature} : {tab: 'plan', step: now.id}];
-  return [PSTATE[now.state][1], `Step ${now.number}: ${now.state === 'doing' && data.state.message || PSTATE[now.state][0]}`, PSTATE[now.state][1] === 'you' && {tab: 'plan', step: now.id}];
+  const mine = mineNow(now), x = atWork(now);
+  if (mine) return ['you', mine.title, mine.feature ? {tab: dataTab(mine.feature), id: mine.feature} : {tab: 'plan', step: now.id}];
+  if (PSTATE[now.state][1] === 'you') return ['you', `step ${now.number}, ${now.title}: ${PSTATE[now.state][0].toLowerCase()}`, {tab: 'plan', step: now.id}];
+  return ['busy', x ? `${now.number}.${now.substeps.indexOf(x) + 1} ${x.title}${said ? '. ' + said : ''}` : `step ${now.number}, ${now.title}: ${said || PSTATE[now.state][0].toLowerCase()}`, null, startedAt(now)];
 }

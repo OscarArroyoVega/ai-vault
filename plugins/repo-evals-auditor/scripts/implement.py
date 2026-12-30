@@ -6,7 +6,9 @@
     implement.py next <repo> [--wait 540]         wait for the next job and print it as JSON; the work of a step
                                                   comes in a few words, for a helper that reads it whole with:
     implement.py job <repo>                       print the present job with all that a clean context needs
-    implement.py plan <repo>                      show .repo-audit/implement/plan.json for approval
+    implement.py plan <repo>                      show .repo-audit/implement/plan.json for approval, with its
+                                                  diagrams from diagram.json beside it
+    implement.py diagram <repo>                   show new diagrams for a plan that is shown already
     implement.py show <repo>                      print the index of the plan, with the state of each check
 
 During an approved step:
@@ -58,6 +60,8 @@ def begin(guide: Guide, browser: bool) -> int:
     code = open_page(guide, False, browser)
     if not guide.file("observe").is_file():
         print("Nobody checked yet what each AI call records. Do that first: step 1.5 of the audit skill.")
+    if (data := guide.plan.data)["plan"] and data["phase"] in ("approve", "work") and not data.get("diagram"):
+        print("This plan has no diagrams yet. The person can ask for them on the page.")
     return code
 
 
@@ -80,7 +84,7 @@ def take_found(guide: Guide, path: str) -> None:
 def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "show", "say", "run", "built", "stuck", "undone", "found", "done", "answer", "close"])
+    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "diagram", "show", "say", "run", "built", "stuck", "undone", "found", "done", "answer", "close"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--no-browser", action="store_true")
@@ -145,6 +149,8 @@ def main() -> int:
                 plan.show_questions()
             elif args.action == "plan":
                 plan.show()
+            elif args.action == "diagram":
+                plan.show_diagram()
             elif args.action == "built":
                 plan.built(args.substep, args.summary, change, args.later)
             elif args.action == "stuck":

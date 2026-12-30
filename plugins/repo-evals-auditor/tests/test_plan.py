@@ -11,6 +11,7 @@ from test_guide import BUG, add_bug, commit, guide, page, repo  # noqa: F401  (f
 SCRIPTS = __import__("pathlib").Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from cases import Bad  # noqa: E402
+from diagram import faults  # noqa: E402
 from guide import Guide  # noqa: E402
 from plan import of_app  # noqa: E402
 
@@ -34,6 +35,14 @@ def a_plan(**more):
         "left_out": {"one": "small"}} | more
 
 
+def drawn(plan):
+    """Diagrams that fit any plan: one piece for each step, and a link for each touched file."""
+    first = [(s["id"], s["substeps"][0]["id"]) for s in plan["steps"] if s.get("id") and s.get("substeps")]
+    return {"pieces": [{"id": f"new-{s}", "name": s, "kind": "test", "about": "a", "by": f"{s}/{p}"} for s, p in first],
+            "links": [{"from": f"new-{s}", "to": "pay", "by": f"{s}/{p}", "what": "refunds"} for s, p in first]
+            + [{"from": "pay", "to": f"new-{s['id']}", "by": f"{s['id']}/{p['id']}", "what": "calls"} for s in plan["steps"] for p in s.get("substeps") or [] if p.get("app")]}
+
+
 class Work:
     """Both sides of the plan, without a page or a process for each command."""
 
@@ -51,6 +60,7 @@ class Work:
 
     def show(self, plan):
         (self.folder / "plan.json").write_text(json.dumps(plan))
+        (self.folder / "diagram.json").write_text(json.dumps(drawn(plan)))
         self.plan.show()
 
     def job(self):
@@ -122,7 +132,7 @@ def test_the_site_opens_on_a_finished_audit_only(repo):  # noqa: F811
     assert "No plan yet" in implement("show", repo).stdout
     base = opened.stdout.split("open at ")[1].split("#")[0]
     from test_guide import WEB
-    for name, kind in (("plan.js", "text/javascript"), ("plan.css", "text/css")):
+    for name, kind in (("plan.js", "text/javascript"), ("diagram.js", "text/javascript"), ("plan.css", "text/css")):
         with WEB.open(base + name, timeout=5) as reply:
             assert reply.headers["Content-Type"].startswith(kind) and len(reply.read()) > 1000
 
@@ -561,3 +571,72 @@ def test_two_helpers_never_work_on_the_same_job(row):
     assert "wait for it" in row.plan.hand_out(row.guide.job())["careful"]
     build(row, "setup/big")
     assert "careful" not in row.plan.hand_out(row.guide.job())
+
+
+# ---- the diagrams of a plan ----
+
+
+SYSTEMS = [{"id": "pay", "files": ["pay.py"]}, {"id": "web", "files": ["web.py"]}]
+
+
+def test_the_diagrams_are_shown_with_the_plan(planning):
+    planning.show(a_plan())
+    assert [p["id"] for p in planning.plan.view()["diagram"]["pieces"]] == ["new-setup", "new-fix"]
+    assert faults(drawn(a_plan()), a_plan(), SYSTEMS) == []
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda d: d["pieces"][0].update(kind="magic"), "'kind' is one of"),
+    (lambda d: d["pieces"][0].update(id="pay"), "not the id of a system"),
+    (lambda d: d["pieces"][0].update(by="setup/nothing"), "'by' is the substep that adds it"),
+    (lambda d: d["pieces"][0].update(name="n" * 60), "lacks 'name' of at most 44"),
+    (lambda d: d["pieces"].append({"id": "alone", "name": "n", "kind": "data", "about": "a", "by": "setup/tool"}), "no link says what it is connected to"),
+    (lambda d: d["links"][0].update(to="moon"), "no system or piece 'moon'"),
+    (lambda d: d["links"][0].update({"from": "web"}), "joins a piece with a system"),
+    (lambda d: d["links"][0].update(what=""), "lacks 'what'"),
+    (lambda d: d["links"][0].update(by="later"), "'by' is the substep that makes it"),
+    (lambda d: d["links"].__delitem__(slice(1, None)), "it touches pay.py, but no link"),
+    (lambda d: (d["pieces"].pop(0), d["links"].pop(0)), "step setup: nothing in the diagrams"),
+    (lambda d: d["pieces"].extend(d["pieces"] * 8), "at most 14 pieces"),
+    (lambda d: d["links"].append("text"), "an object with its fields"),
+    (lambda d: d["pieces"][0].update(about="uses sk-ant-" + "a1B2" * 8), "looks like a secret"),
+    (lambda d: d.pop("links"), "a list of 'links'"),
+])
+def test_diagrams_that_do_not_fit_the_plan_are_refused(change, message):
+    diagram = drawn(a_plan())
+    change(diagram)
+    assert message in "; ".join(faults(diagram, a_plan(), SYSTEMS))
+
+
+def test_a_piece_that_is_there_already_needs_no_substep():
+    diagram = drawn(a_plan())
+    diagram["pieces"].append({"id": "logs", "name": "Logs", "kind": "viewer", "about": "a", "exists": True})
+    diagram["links"].append({"from": "pay", "to": "logs", "by": "fix/two", "what": "errors"})
+    assert faults(diagram, a_plan(), SYSTEMS) == []
+
+
+def test_a_plan_is_not_shown_without_its_diagrams(planning):
+    (planning.folder / "plan.json").write_text(json.dumps(a_plan()))
+    refuse("diagram.json", planning.plan.show)
+    assert planning.plan.data["phase"] == "planning"
+
+
+def test_the_person_can_ask_for_the_diagrams_of_an_older_plan(started):
+    data = started.plan.data
+    del data["diagram"]  # as the version before saved it
+    started.plan.save(data)
+    (started.folder / "diagram.json").unlink()
+    assert started.plan.view()["diagram"] is None
+    started.say("draw")
+    assert started.job() == "draw" and started.plan.view()["draw"]
+    refuse("diagram.json is missing", started.plan.show_diagram)
+    (started.folder / "diagram.json").write_text(json.dumps(drawn(a_plan())))
+    started.plan.show_diagram()
+    assert started.job() == "build" and started.plan.view()["diagram"] and not started.plan.view()["draw"]
+
+
+def test_the_page_knows_when_claude_last_gave_a_sign(started):
+    before = started.guide.seen()
+    assert abs(before - time.time()) < 60
+    started.plan.save(started.plan.data)
+    assert started.guide.seen() >= before

@@ -35,7 +35,7 @@ This conversation only coordinates. The work of a step is done by helpers that s
 
 - `<implement> next <repo>` waits for the person and prints your next job as JSON. A newer `next` replaces an older one, which then prints `nothing`. Run it in the background with `--wait 6600` and a timeout of 7200000 ms. If you cannot, use `--wait 540` and a timeout of 600000 ms. Exit code 3 means nothing yet: run it again. After about an hour without an answer, stop, and say in the chat that "continue the plan" goes on from there. Nothing is lost.
 - `<implement> found <repo> --substep <step>/<substep>` adds what you saw on the way to the improvement report: bugs, fixes and other things worth knowing. Use it as soon as you see something; [building.md](references/building.md) has the format.
-- `<implement> say <repo> "<text>"` shows what you are doing. Update it at each substep, in plain words.
+- `<implement> say <repo> "<text>"` shows what you are doing, in the band at the top of the page. Update it at each substep and in between when a job takes long, in plain words, without "Claude is". After ten minutes without any sign the page tells the person that you are silent.
 - If the person answers in the chat, record it with `<implement> answer <repo> '<json>'`:
   - scope: `{"plan": "begin", "scope": ["<problem id>"], "calls": ["<AI call id>"], "note": ""}`
   - decisions: `{"plan": "answers", "answers": {"<question id>": {"option": "<label, or empty>", "note": ""}}}`
@@ -58,6 +58,7 @@ To go on after an interruption ("continue the plan"), run `<implement> open`, th
 | --- | --- | --- |
 | `questions` | Prepare what only the person can decide | [planning.md](references/planning.md) |
 | `write-plan` | Write the plan, or write it again from the note | [planning.md](references/planning.md) |
+| `draw` | Draw the diagrams of a plan that has none | "The diagrams" in [planning.md](references/planning.md) |
 | `build`, `change-step`, `undo-step` | The work of an approved step | Nothing: start a step-builder agent |
 | `collect`, `suggest`, `evaluate` | The data of one AI call | [evaluating.md](../audit/references/evaluating.md) |
 | `plan`, `fix`, `undo` with a `finding` | An eval or a grader the person asked for on the Data tab | [solving.md](../audit/references/solving.md) |

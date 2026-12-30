@@ -36,7 +36,7 @@ If the answers raise a new question, write only the new ones and run `questions`
 
 ## The plan
 
-The job `write-plan` gives the `scope` (gaps), the problems to `show with a test`, the `calls` (AI calls to get tracing, a dataset and an eval), the `answers` and a `note`. Read the code each substep touches first. Look up the current version of every package you name; do not rely on memory. Save `.repo-audit/implement/plan.json`, then `<implement> plan <repo>` checks it and shows it as a draft:
+The job `write-plan` gives the `scope` (gaps), the problems to `show with a test`, the `calls` (AI calls to get tracing, a dataset and an eval), the `answers` and a `note`. Read the code each substep touches first. Look up the current version of every package you name; do not rely on memory. Save `.repo-audit/implement/plan.json` and its diagrams beside it (see "The diagrams"), then `<implement> plan <repo>` checks both and shows them as a draft:
 
 ```json
 {"summary": "What the person has at the end, in two or three sentences.",
@@ -62,6 +62,29 @@ The job `write-plan` gives the `scope` (gaps), the problems to `show with a test
 - Every install belongs to the setup step, with its exact version, so that it is approved once. Think ahead: the eval's packages too.
 - Every gap and every problem to show is in one or more `findings`, or in `left_out` with an honest reason. A paid call, a migration or production access is named in `what`.
 
+### The diagrams
+
+The person approves the plan by looking at it on their own system: where it acts, where calls are recorded and how they reach the viewer, what each test tests, how a score comes about. The page draws this from `.repo-audit/implement/diagram.json`. Write it after the plan, from the plan:
+
+```json
+{"pieces": [
+   {"id": "recorder", "name": "Recording code", "kind": "record", "about": "Sends each AI call to Phoenix. Off unless turned on", "by": "setup/tracing"},
+   {"id": "phoenix", "name": "Phoenix", "kind": "viewer", "about": "In Docker, on this computer only", "by": "setup/phoenix"},
+   {"id": "refund-tests", "name": "Test of the refund limit", "kind": "test", "about": "Expected to fail until the bug is fixed", "by": "tests/refund"}],
+ "links": [
+   {"from": "<system id>", "to": "recorder", "by": "setup/tracing", "what": "question, answer, model, cost, errors"},
+   {"from": "recorder", "to": "phoenix", "by": "setup/tracing", "what": "over HTTP, port 6006"},
+   {"from": "refund-tests", "to": "<system id>", "by": "tests/refund", "what": "a refund above the limit"}]}
+```
+
+- A piece is something the plan adds or uses. `kind`: `record` (code that records), `viewer` (where calls are looked at), `test`, `data` (examples, lists, verdicts), `eval` (grader, score), `other` (a document, a check on GitHub). `by` is the substep that adds it. For something that is there already, write `"exists": true` instead.
+- A link joins a piece with a system of the map (its `id` in `.repo-audit/map.json`) or with another piece, in the direction in which the data goes; a test points to what it tests. `by` is the substep that makes the link. `what` stands on the line: what goes along it, or what is tested, in 3 to 6 words.
+- Draw the whole way: AI call, recording, viewer; and answers, examples, grader, score.
+- Join what belongs together: at most 14 pieces and 36 links, and 6 to 11 pieces read best. `name` has at most 44 characters, `about` 110, `what` 70. Every step needs at least one piece or link.
+- Each file under `app` needs a link of the same substep to the system it belongs to, so that the person sees where the software is touched. The script checks this.
+
+When the plan changes, change the diagrams too. For the job `draw` the plan is there already: write only `diagram.json` for it and run `<implement> diagram <repo>`.
+
 ### Steps to choose from
 
 Setup comes first. Leave out what this repository does not need. Aim for 4 to 6 steps and about 20 checks, which can be finished in a few sittings; the script refuses more than 8 steps or 35 checks. Start with one AI call. What does not fit goes to `left_out`, "for a next plan".
@@ -74,4 +97,4 @@ Setup comes first. Leave out what this repository does not need. Aim for 4 to 6 
 6. **Feedback**: storing the user feedback that exists together with the recorded call it is about.
 7. **Handover**: a short page in the repository on how to start Phoenix, read a trace, add examples and run the eval, with every command in it tried, and on how to use the improvement report: fix one thing, remove the mark of its test, run the eval again. If they want it, the tests in CI.
 
-`change-step` works the same way: change that step in `plan.json`, and others only if they depend on it. Finished steps cannot change. Showing it is enough; the person approves it by starting it.
+`change-step` works the same way: change that step in `plan.json` and in `diagram.json`, and others only if they depend on it. Finished steps cannot change. Showing it is enough; the person approves it by starting it.
