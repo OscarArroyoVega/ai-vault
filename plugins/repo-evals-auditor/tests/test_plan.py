@@ -123,8 +123,9 @@ def test_the_site_opens_on_a_finished_audit_only(repo):  # noqa: F811
     marker.unlink()
     kept = findings.read_text()
     findings.unlink()
-    assert "Run the audit skill first" in implement("open", repo, "--no-browser").stderr
+    assert "no audit here yet" in implement("open", repo, "--no-browser").stdout
     findings.write_text(kept)
+    __import__("shutil").rmtree(repo / ".repo-audit/guide")
     opened = implement("open", repo, "--no-browser")
     assert opened.returncode == 0 and "Nobody checked yet" in opened.stdout
     asked = implement("next", repo, "--wait", 0)
@@ -344,7 +345,7 @@ def test_work_in_the_plan_is_not_also_done_alone(planning):
 def test_a_new_audit_does_not_lose_a_plan_by_accident(approved):
     refuse("being worked on", approved.guide.reset)
     approved.guide.reset(drop_plan=True)
-    assert approved.plan.data is None and list(approved.guide.dir.glob("plan-*.json"))
+    assert approved.plan.data["phase"] == "before" and list(approved.guide.dir.glob("plan-*.json"))  # the site stays, with an empty plan
 
 
 def test_a_click_on_an_old_page_does_nothing(started):
@@ -540,11 +541,13 @@ def test_a_newer_wait_replaces_the_one_from_before_a_clear(approved):
     assert json.loads(new.communicate(timeout=20)[0])["substep"] == "setup/tool" and not beat.exists()
 
 
+def resume(folder):
+    done = subprocess.run([sys.executable, SCRIPTS / "resume.py"], input=json.dumps({"cwd": str(folder), "source": "clear"}), capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0 and not done.stderr
+    return done.stdout
+
+
 def test_after_a_clear_claude_hears_that_a_plan_is_under_way(work):
-    def resume(folder):
-        done = subprocess.run([sys.executable, SCRIPTS / "resume.py"], input=json.dumps({"cwd": str(folder), "source": "clear"}), capture_output=True, text=True, timeout=20)
-        assert done.returncode == 0 and not done.stderr
-        return done.stdout
     assert resume(work.repo) == "" and resume(work.repo.parent) == ""  # nothing was planned yet
     work.ask()
     work.say("begin", scope=["one"], calls=[])
@@ -640,3 +643,121 @@ def test_the_page_knows_when_claude_last_gave_a_sign(started):
     assert abs(before - time.time()) < 60
     started.plan.save(started.plan.data)
     assert started.guide.seen() >= before
+
+
+# ---- an audit that is asked for on the page ----
+
+
+def ask_audit(work, act="run", **more):
+    work.guide.record({"audit": act, **more}, "page")
+
+
+def handed(work):
+    """What `next` prints, as the page then shows it."""
+    done = implement("next", work.repo, "--wait", 0)
+    return json.loads(done.stdout) if done.returncode == 0 else None
+
+
+@pytest.fixture
+def empty(repo):  # noqa: F811
+    """The site on a repository without an audit. `kept` has the audit that Claude makes later."""
+    audit, kept = repo / ".repo-audit", {}
+    for name in ("map.json", "findings.json"):
+        kept[name] = (audit / name).read_text()
+        (audit / name).unlink()
+    assert "no audit here yet" in implement("open", repo, "--no-browser").stdout
+    work = Work.__new__(Work)
+    work.repo, work.guide, work.folder, work.kept = repo, Guide(repo), audit / "implement", kept
+    work.plan = work.guide.plan
+    return work
+
+
+def make_audit(work):
+    """What the audit skill does with the scripts."""
+    work.guide.reset()
+    for name, text in work.kept.items():
+        (work.repo / ".repo-audit" / name).write_text(text)
+    work.guide.show_problems()
+
+
+def test_the_first_audit_is_started_on_the_page(empty):
+    assert empty.guide.state()["phase"] == "none" and empty.plan.view()["phase"] == "before" and handed(empty) is None
+    refuse("no audit yet", empty.say, "begin", scope=["one"], calls=[])
+    refuse("no audit was asked for", ask_audit, empty, "cancel")
+    ask_audit(empty, note="only the payments")
+    refuse("under way already", ask_audit, empty)
+    ask_audit(empty, "cancel")
+    assert handed(empty) is None
+    ask_audit(empty, note="only the payments")
+    job = handed(empty)
+    assert (job["do"], job["note"]) == ("audit", "only the payments") and "--no-browser" in job["how"]
+    refuse("begun the audit already", ask_audit, empty, "cancel")
+    assert handed(empty)["do"] == "audit"  # a conversation that stopped here gets it again
+
+    make_audit(empty)
+    seen = empty.guide.bundle()
+    assert empty.plan.data["phase"] == "audit" and empty.job() == "questions" and not seen["state"].get("asked")
+    assert seen["report"].startswith("# Repository audit") and abs(seen["audited"] - time.time()) < 60
+    assert "implement.py next" in __import__("test_guide").guide("problems", empty.repo).stdout
+
+
+def test_a_new_audit_keeps_the_earlier_reports(work):
+    ask_audit(work)
+    refuse("about to start", work.say, "begin", scope=["one"], calls=[])
+    assert handed(work)["do"] == "audit"
+    work.guide.reset()
+    (kept,) = (work.repo / ".repo-audit/earlier").iterdir()
+    assert {f.name for f in kept.iterdir()} == {"report.md", "improve.md", "findings.json"}
+    assert work.plan.data["phase"] == "before" and work.guide.bundle()["report"] == "" and work.job() is None
+    refuse("not ready yet", work.say, "begin", scope=["one"], calls=[])
+    refuse("under way already", ask_audit, work)
+
+
+def test_findings_of_the_audit_before_are_not_shown_as_new(work):
+    work.guide.reset()  # and then the new audit is interrupted, so findings.json is still the old one
+    old = work.repo / ".repo-audit/findings.json"
+    __import__("os").utime(old, (time.time() - 60,) * 2)
+    assert "no audit here yet" in implement("open", work.repo, "--no-browser").stdout
+    assert work.guide.state()["phase"] == "none"
+
+
+def test_a_plan_under_way_is_put_aside_only_if_the_person_says_so(approved):
+    refuse("can be put aside", ask_audit, approved)
+    ask_audit(approved, drop=True)
+    approved.guide.reset()  # without --drop-plan: the person said it on the page
+    assert approved.plan.data["phase"] == "before" and list(approved.guide.dir.glob("plan-*.json"))
+    assert "plan.md" in {f.name for d in (approved.repo / ".repo-audit/earlier").iterdir() for f in d.iterdir()}
+
+
+def test_no_audit_while_claude_works_on_files(started):
+    refuse("working on something else", ask_audit, started, drop=True)
+    started.run("setup/tool/c")
+    started.plan.built("setup/tool", "done", None)
+    ask_audit(started, drop=True)  # now it is the person's turn
+    assert started.job() == "audit"
+
+
+def test_a_plain_audit_makes_no_plan(repo):  # noqa: F811
+    own = Guide(repo)
+    own.reset()
+    own.show_problems()
+    assert own.plan.data is None
+    own.record({"audit": "run"}, "page")
+    assert own.job()["do"] == "audit"
+    own.reset()
+    assert own.plan.data is None and own.job() is None
+
+
+def test_an_eval_of_one_feature_does_not_get_a_plan(work):
+    work.guide.reset(evaluating=True)
+    assert work.plan.data is None
+
+
+def test_after_a_clear_claude_hears_of_an_audit_from_the_page(empty):
+    assert resume(empty.repo) == ""
+    ask_audit(empty)
+    assert "repo-evals-auditor:audit" in resume(empty.repo)
+    empty.guide.reset()
+    assert "repo-evals-auditor:audit" in resume(empty.repo)
+    make_audit(empty)
+    assert resume(empty.repo) == ""

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Claude's side of the implementation: from the audit to tracing, datasets and evals, with the person deciding.
 
-    implement.py open <repo> [--no-browser]       start the site on the finished audit and print its address
+    implement.py open <repo> [--no-browser]       start the site and print its address; without an audit, the person
+                                                  can ask for one there
     implement.py questions <repo>                 show .repo-audit/implement/questions.json
     implement.py next <repo> [--wait 540]         wait for the next job and print it as JSON; the work of a step
                                                   comes in a few words, for a helper that reads it whole with:
@@ -44,13 +45,20 @@ from store import read, utf8
 
 
 def begin(guide: Guide, browser: bool) -> int:
-    """Open the site on an audit that is finished and whose evidence holds."""
+    """Open the site: on an audit that is finished and whose evidence holds, or on the button that asks for one."""
     if (guide.audit / "ACTIVE").is_file():
         raise Bad("the read-only audit is still running here. Finish it first, or run audit_session.py finish if it was interrupted")
     if not guide.file("problems").is_file():
-        if not (guide.audit / "findings.json").is_file():
-            raise Bad("there is no audit here yet. Run the audit skill first")
-        if not guide.file("state").is_file():
+        found, state = guide.audit / "findings.json", read(guide.file("state"), {})
+        # Findings from before the last start belong to an older audit, and the new one was never finished.
+        if not found.is_file() or state.get("phase") == "none" or found.stat().st_mtime < state.get("begun", 0):
+            with guide.locked():
+                guide.idle()
+                guide.plan.start()
+            code = open_page(guide, False, browser)
+            print("There is no audit here yet. The person starts it on the Audit tab: run 'next' and wait for the job 'audit'.")
+            return code
+        if not state:
             guide.reset()
         guide.show_problems()
     if not guide.file("observe").is_file() and (guide.audit / "observe.json").is_file():

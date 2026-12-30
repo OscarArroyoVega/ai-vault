@@ -19,21 +19,26 @@ Unzip, then in Claude Code (Python 3.11 or later and git are needed, no packages
 /plugin install repo-evals-auditor@repo-evals
 ```
 
-Restart, open your project and run `/repo-evals-auditor:audit`. A page opens in your browser. First you check a diagram of your systems. Then you get the result:
+Restart, open your project and run `/repo-evals-auditor:implement`. A page opens in your browser. Its Audit tab has a button to run the audit; later it shows the result, and you can run it again there. If you only want the audit, `/repo-evals-auditor:audit` starts it at once.
+
+The audit works like this. First you check a diagram of your systems. Then you get the result:
 
 - **Map**: your systems, with everything that was found as a number on the system it belongs to, coloured by priority.
 - **Index**: the same as a list. Filter it by kind or system.
 - **One at a time**: open any number to see what can go wrong, what to do and the evidence in the code. If it is wrong, say why, and it leaves the reports.
+- **Report**: the whole result as one document, which you can copy.
 - **Observe**: each AI call, and whether its input, output, model, prompt version, cost, time, errors and request ID are recorded.
 - **Improve**: the improvement report. Each entry says what happens, where, and a suggested fix, and can be copied alone: as a task, as an issue, or for Claude Code.
 
 There are two files, which git ignores: `.repo-audit/report.md` with the gaps ([example](examples/support-bot-report.md)) and `.repo-audit/improve.md` with what to improve ([example](examples/support-bot-improve.md)).
 
+A new audit replaces the one on the page. The earlier reports are kept in `.repo-audit/earlier/`, and what you called "not a problem" is remembered. If a plan is under way, the page asks first whether it can be put aside.
+
 ### Build what is missing
 
-After an audit, `/repo-evals-auditor:implement` turns it into working tracing, tests, datasets and evals. The same page now keeps your plan in a column on the left: empty at first, then steps, substeps and checks that turn green as the work is done. Beside it are three tabs:
+`/repo-evals-auditor:implement` turns an audit into working tracing, tests, datasets and evals. Its page keeps your plan in a column on the left: empty at first, then steps, substeps and checks that turn green as the work is done. Beside it are three tabs:
 
-- **Audit**: the summary, the diagram, what was found, what each AI call records and the improvement report.
+- **Audit**: the button to run it, then the summary, the diagram, what was found, the report, what each AI call records and the improvement report.
 - **Plan**: you choose which gaps to close and answer a few questions, one at a time. Claude writes the plan and draws it on your own systems: where it acts, how a call gets recorded and where you read it, which part each test checks, and how a score comes about. Then you approve it, or ask for changes. After that it goes step by step: each step says what it installs, runs and changes, and waits for you to start it. At the end of a step you see the changes and the results, and keep it, ask for changes or undo it.
 - **Data**: you annotate answers, correct examples, see what is wrong with the dataset, and see the score.
 

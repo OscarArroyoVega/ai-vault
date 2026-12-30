@@ -1,8 +1,8 @@
 /* The implementation: the plan in the left column, and the tabs Audit, Plan and Data.
    It uses the helpers and views of guide.html, which loads this file first and draws with it once a plan was started. */
-const building = () => !!(data && data.plan) && data.state.phase !== 'map';
+const building = () => !!(data && data.plan);
 const DATA_TABS = {review: 'Annotate', examples: 'Examples', validate: 'Validation', evals: 'Score'};
-const PHASES = {audit: 'Read the audit', asking: 'Your decisions', planning: 'Claude is writing it', approve: 'A draft for you', work: '', done: 'Finished'};
+const PHASES = {before: 'After the audit', audit: 'Read the audit', asking: 'Your decisions', planning: 'Claude is writing it', approve: 'A draft for you', work: '', done: 'Finished'};
 const PSTATE = {draft: ['Draft', ''], todo: ['Later', 'off'], ready: ['Ready to start', 'you'], replanning: ['Being changed', 'busy'], doing: ['Claude is working', 'busy'],
   undoing: ['Being undone', 'busy'], stuck: ['Question for you', 'you'], review: ['Check the result', 'you'], done: ['Done', 'good'], skipped: ['Skipped', 'off']};
 const MARK = {ok: ['✓', 'passed'], failed: ['✕', 'failed'], waived: ['–', 'skipped by you'], open: ['', 'open']};
@@ -25,6 +25,7 @@ const toData = (id, tab = dataTab(id)) => go({tab, id});
 const unfolded = new Map();
 const pcheck = (c, ...more) => el('li', {class: 'pcheck ' + c.state}, el('i', {role: 'img', 'aria-label': MARK[c.state][1]}, MARK[c.state][0]), el('span', {}, c.label, c.value && el('span', {class: 'soft'}, ` (${c.value})`)), more);
 function planColumn() {
+  if (data.plan.phase === 'before') return auditColumn();
   const p = data.plan, all = steps().flatMap(s => s.substeps.flatMap(x => x.checks)), ok = all.filter(c => c.state === 'ok').length, now = active();
   const head = [el('div', {class: 'phead'}, eye('Plan'), all.length > 0 && el('span', {class: 'soft'}, p.phase === 'approve' ? 'draft' : `${ok} of ${plural(all.length, 'check')}`)),
     el('div', {class: 'meter', role: 'img', 'aria-label': `${ok} of ${all.length} checks are green`}, el('span', {style: `width:${all.length ? ok / all.length * 100 : 0}%`}))];
@@ -44,6 +45,63 @@ function planColumn() {
     p.phase !== 'approve' && el('div', {class: 'pfoot soft'}, 'Also as a list in ', el('code', {}, '.repo-audit/plan.md'))];
 }
 
+/* ---- audit: asking for one, reading it, asking for another ---- */
+// How far the audit is, in the column where the plan comes later.
+function auditColumn() {
+  const {state} = data, at = state.phase !== 'map' ? state.asked ? 0 : -1 : state.waiting ? 1 : data.mapped ? 2 : 0;
+  return [el('div', {class: 'phead'}, eye('Audit')), el('ol', {class: 'psteps'}, [['Read the code', 'Claude draws a map of your software'], ['Check the map', 'You say if it is right'], ['Look for gaps', 'Each one is checked a second time']].map(([name, text], i) => {
+      const busy = i === at && i !== 1;
+      return el('li', {class: i < at ? 'done' : i === at ? 'cur ' + (busy ? 'busy' : 'you') : 'todo'}, el('div', {class: 'pline'}, el('span', {class: 'pnum'}, i < at ? '✓' : i + 1), el('span', {}, name, el('small', {}, text))),
+        i === at && el('div', {class: 'psub ' + (busy ? 'busy' : 'you')}, el('span', {class: 'here', style: 'margin:0'}, busy ? [spinner(), 'Claude is working here'] : 'Your turn')));
+    })), el('div', {class: 'phead', style: 'margin-top:22px'}, eye('Plan')), el('div', {class: 'pempty'}, el('b', {}, PHASES.before), el('p', {class: 'soft'}, 'Empty for now. The plan closes the gaps that the audit finds.'), [1, 2, 3].map(() => el('i')))];
+}
+// The audit tab while there is nothing to read yet, or while a new audit begins. Otherwise null.
+function noAudit() {
+  const {state} = data, key = 'audit note', facts = [['A map of your software', 'Its systems, and which one uses which. You check it before Claude goes on.'], ['A list of gaps', 'What is missing in tests, evals, data and recording, in order of priority, with the evidence in the code. A second reader tries to disprove each one.'], ['An improvement report', 'Bugs and missing safeguards, each with a suggested fix. You decide what to do with them.']];
+  if (state.asked) return [el('section', {class: 'dark glow atwork'}, spinner('big'), eye('Audit'), h(1, state.asked.taken ? 'Claude is starting the audit' : 'The audit is about to start'), el('p', {}, 'First comes a map of your software. You check it here.'), el('p', {class: 'soft'}, 'If nothing happens, write "continue the audit" in Claude Code.'),
+    !state.asked.taken && el('div', {class: 'do'}, el('button', {disabled: busy, on: () => send({audit: 'cancel'})}, 'Do not run it'))), fails()];
+  if (state.phase === 'map') return checkMap();
+  if (state.phase !== 'none') return null;
+  return [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('Audit'), h(1, 'No audit ', dim('yet')), el('p', {}, 'The audit reads your repository and shows what its tests, evals, data and recording miss. It also lists bugs and missing safeguards. It only reads: nothing in your code changes.')),
+    el('div', {class: 'work'}, el('div', {class: 'rest', style: 'grid-row:1/3'}, el('div', {class: 'card'}, eye('What you get'), facts.map(([title, text]) => el('div', {class: 'stage'}, h(3, title), el('p', {}, text))))),
+      el('aside', {class: 'card side'}, eye('Start here'), h(3, 'Run the audit'), noteBox(key, 'Only one part of it? Anything Claude should know? (optional)', () => {}), el('div', {class: 'do'}, main('Run the audit', () => send({audit: 'run', note: drafted(key).note}).then(() => { if (!error) { delete draft[key]; save(); } }), {disabled: busy})),
+        el('p', {class: 'soft', style: 'margin:14px 0 0'}, 'Claude Code does the work, so it counts toward your Claude usage. A large repository takes longer.'), fails()))];
+}
+const canAsk = () => data.page >= 4; // a server that was started by an older version cannot start an audit
+const day = at => new Date(at * 1000).toLocaleString('en', {day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});
+const auditLine = () => canAsk() && el('div', {class: 'auditline'}, data.audited > 0 && el('span', {class: 'soft'}, 'Audit of ' + day(data.audited)), el('button', {on: () => go({tab: 'again'})}, 'Run the audit again'));
+function againView() {
+  const p = data.plan, key = 'audit note', d = drafted(key), under = p?.phase === 'work', now = p && active();
+  const start = main('Run the audit again', () => send({audit: 'run', note: d.note, drop: !!d.drop}).then(() => { if (!error) { delete draft[key]; save(); go({}); } }));
+  const set = () => { start.disabled = busy || under && !d.drop; };
+  const drop = el('input', {type: 'checkbox', id: 'drop', on: () => { d.drop = drop.checked; save(); set(); }}); drop.checked = !!d.drop;
+  const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('Audit'), h(1, 'Run it ', dim('again?')), el('p', {}, 'Claude reads the whole repository again, as it is now. That is useful after larger changes.')),
+    el('div', {class: 'work'}, el('div', {class: 'rest', style: 'grid-row:1/3'}, el('div', {class: 'card'}, eye('What happens to this one'), el('ul', {class: 'does'}, el('li', {}, 'The present report goes to the folder ', el('code', {}, '.repo-audit/earlier'), '. This page then shows the new audit.'), el('li', {}, 'What you called "not a problem" is remembered, with your reason.'), el('li', {}, 'Answers you judged and examples you approved stay.'),
+        p && p.phase !== 'audit' && el('li', {}, under ? 'Your plan stops, and its list goes to the same folder. What it already built stays in your repository.' : p.phase === 'done' ? 'Your finished plan goes to the same folder. What it built stays.' : 'The plan you began is put aside. You make a new one after the audit.')))),
+      el('aside', {class: 'card side'}, eye('Your decision'), h(3, 'A new audit'), under && [el('p', {class: 'err'}, `A plan is under way${now ? `, at step ${now.number} of ${steps().length}: ${now.title}` : ''}.`), el('label', {class: 'check', style: 'margin-bottom:14px'}, drop, 'Put this plan aside')],
+        noteBox(key, 'Only one part of it? Anything Claude should know? (optional)', () => {}), el('div', {class: 'do'}, start, el('button', {on: () => go({})}, 'Keep the present audit')), fails()))];
+  set();
+  return out;
+}
+
+/* ---- the report as a document ---- */
+// Only what report.md uses: titles, paragraphs, lists, tables, bold and code. Everything is set as text, never as HTML.
+const words = text => text.split(/(`` .+? ``|`[^`]+`|\*\*.+?\*\*)/g).map((t, i) => i % 2 ? t.startsWith('**') ? el('b', {}, t.slice(2, -2)) : el('code', {}, t.replace(/^`+ ?| ?`+$/g, '')) : t.replaceAll('\\|', '|'));
+function documentOf(text) {
+  const out = [], rows = text.split('\n'), cells = r => r.slice(1, -1).split(/(?<!\\)\|/).map(c => c.trim());
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], title = r.match(/^(#{1,4}) (.+)/);
+    if (!r.trim()) continue;
+    if (r.startsWith('```')) { const from = i + 1; while (++i < rows.length && !rows[i].startsWith('```')); out.push(r.startsWith('```mermaid') ? el('div', {class: 'dark'}, diagram(null, () => {})) : el('pre', {}, rows.slice(from, i).join('\n'))); }
+    else if (title) { const f = title[1].length === 3 && problems().find(x => title[2] === `${x.number}. ${x.title}`); out.push(el('h' + title[1].length, {}, f ? el('button', {class: 'link', on: () => go({id: f.id})}, title[2]) : words(title[2]))); }
+    else if (r.startsWith('|')) { const from = i; while (rows[i + 1]?.startsWith('|')) i++; const [head, , ...body] = rows.slice(from, i + 1).map(cells), row = (tag, list) => el('tr', {}, list.map(c => el(tag, {}, words(c)))); out.push(el('div', {class: 'scroll'}, el('table', {}, el('thead', {}, row('th', head)), el('tbody', {}, body.map(b => row('td', b)))))); }
+    else if (r.startsWith('- ')) { const from = i; while (rows[i + 1]?.startsWith('- ')) i++; out.push(el('ul', {}, rows.slice(from, i + 1).map(x => el('li', {}, words(x.slice(2)))))); }
+    else out.push(el('p', {}, words(r)));
+  }
+  return out;
+}
+const reportView = () => [el('section', {class: 'card doc'}, el('div', {class: 'docbar'}, el('p', {class: 'soft'}, 'Also as a file: ', el('code', {}, '.repo-audit/report.md')), copyButton('Copy the report', data.report)), documentOf(data.report))];
+
 /* ---- audit: what was found, and the way into the plan ---- */
 function planStrip() {
   const p = data.plan, now = active();
@@ -52,7 +110,7 @@ function planStrip() {
     done: ['The plan is finished', 'Everything it added is in your repository.', 'See the summary']}[p.phase] || [now ? `Step ${now.number}: ${now.title}` : 'The plan', now ? mineNow(now) ? 'Your turn: ' + mineNow(now).title : PSTATE[now.state][0] : '', 'Go to the plan'];
   return el('div', {class: 'strip'}, el('div', {}, el('h3', {}, title), el('p', {class: 'soft'}, text)), main(label, () => go({tab: 'plan'})));
 }
-const auditChips = () => el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the audit', style: 'margin-bottom:16px'}, [['', 'What was found'], ['observe', 'What is recorded'], ['improve', `Improvement report (${Object.keys(data.improve?.each || {}).length})`]].map(([k, name]) => el('button', {'aria-pressed': String((where.tab || '') === k), on: () => go(k ? {tab: k} : {})}, name)));
+const auditChips = () => el('div', {class: 'auditbar'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the audit'}, [['', 'What was found'], ...(data.report ? [['report', 'The report']] : []), ['observe', 'What is recorded'], ['improve', `Improvement report (${Object.keys(data.improve?.each || {}).length})`]].map(([k, name]) => el('button', {'aria-pressed': String((where.tab || '') === k), on: () => go(k ? {tab: k} : {})}, name))), auditLine());
 // Beside one thing the audit found: where it goes from here. The person can only say that it is wrong.
 function foundPanel(f) {
   const it = item(f), key = 'aside ' + f.id, say = (act, note) => send({finding: f.id, act, seen: it.state, note}), no = el('button', {on: () => say('no', drafted(key).note)}, 'Not a problem');
@@ -195,6 +253,7 @@ function doneView() {
 }
 function planView() {
   const {phase, since} = data.plan;
+  if (phase === 'before') return [el('section', {class: 'dark glow end'}, el('div', {}, eye('Plan'), h(1, 'First ', dim('the audit')), el('p', {}, 'The plan closes the gaps that the audit finds. You choose which ones, and approve every step.')), main('Go to the audit', () => go({})))];
   if (phase === 'audit') return scopeView();
   if (phase === 'asking') return askView();
   if (phase === 'planning') return waiting('Claude is writing the plan', 'It reads the code each step touches and looks up current versions. This usually takes a few minutes, and nothing is changed.', data.plan.note && el('p', {class: 'soft'}, 'You asked: ', data.plan.note));
@@ -206,7 +265,7 @@ function planView() {
 /* ---- data: annotate, look through, validate and score ---- */
 function dataView() {
   const ids = [...new Set([...data.plan.calls, ...(data.features || []).map(f => f.id)])];
-  if (!ids.length) return [el('section', {class: 'dark glow'}, eye('Data'), h(1, 'No data ', dim('to look at yet')), el('p', {}, 'This is where you read answers, approve examples and check datasets. Choose an AI call for the plan first.'))];
+  if (!ids.length) return [el('section', {class: 'dark glow'}, eye('Data'), h(1, 'No data ', dim('to look at yet')), el('p', {}, 'This is where you read answers, approve examples and check datasets. ' + (data.plan.phase === 'before' ? 'It begins after the audit and the plan.' : 'Choose an AI call for the plan first.')))];
   const id = ids.includes(where.id) ? where.id : ids.find(i => feature(i)?.now) || ids[0], f = feature(id), tab = DATA_TABS[where.tab] ? where.tab : 'review';
   where.id = id;
   const chips = [ids.length > 1 && el('div', {class: 'chips', role: 'group', 'aria-label': 'AI call', style: 'margin-bottom:10px'}, ids.map(x => el('button', {'aria-pressed': String(x === id), on: () => toData(x, tab)}, callName(x)))),
@@ -257,13 +316,15 @@ const place = () => where.tab === 'plan' ? 'plan' : DATA_TABS[where.tab] || wher
 function planBody() {
   if (place() === 'plan') return planView();
   if (place() === 'data') return dataView();
-  const f = where.id && problem(where.id);
-  return [planStrip(), ...(f ? problemView(f) : [auditChips(), ...(where.tab === 'observe' ? observeView() : where.tab === 'improve' ? improveView() : homeView())])];
+  const none = noAudit(), f = where.id && problem(where.id);
+  if (none) return none;
+  if (where.tab === 'again') return againView();
+  return [planStrip(), ...(f ? problemView(f) : [auditChips(), ...(where.tab === 'report' && data.report ? reportView() : where.tab === 'observe' ? observeView() : where.tab === 'improve' ? improveView() : homeView())])];
 }
 function planTabs() {
   const p = data.plan, now = active(), you = {audit: true, asking: p.asked, approve: true}[p.phase] || now && (PSTATE[now.state][1] === 'you' || !!mineNow(now)), wants = (data.features || []).some(f => ['script', 'stuck'].includes(f.state)) || !!(now && mineNow(now)?.feature);
   $('tabs').hidden = false;
-  $('tabs').replaceChildren(...[['audit', 'Audit', {}, false], ['plan', 'Plan', {tab: 'plan'}, you], ['data', 'Data', {tab: 'data'}, wants]].map(([k, name, to, dot]) => el('button', {'aria-current': place() === k && 'page', on: () => go(to)}, name, dot && place() !== k && el('i', {role: 'img', 'aria-label': 'needs you'}, '●'))));
+  $('tabs').replaceChildren(...[['audit', 'Audit', {}, p.phase === 'before' && (data.state.waiting || data.state.phase === 'none' && !data.state.asked)], ['plan', 'Plan', {tab: 'plan'}, you], ['data', 'Data', {tab: 'data'}, wants]].map(([k, name, to, dot]) => el('button', {'aria-current': place() === k && 'page', on: () => go(to)}, name, dot && place() !== k && el('i', {role: 'img', 'aria-label': 'needs you'}, '●'))));
 }
 // Whose turn it is, for the bar at the top: how it looks, what it says, and where it leads.
 function planStatus() {

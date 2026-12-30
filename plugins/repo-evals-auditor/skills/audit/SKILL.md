@@ -18,7 +18,7 @@ Produce a map, a short, ranked list of gaps in the tests, evals, data and record
 
 ## The guide
 
-The person follows the audit on a local page. They first check the map of their software. Then its home is the same diagram with everything that was found, numbered and coloured by priority, over an index. They open any number to read the evidence, and can say that something is not a problem. Two more places sit beside it: Observe shows what each AI call records, and Improve is the improvement report. There are two files: `report.md` has the gaps, `improve.md` what to improve in the software itself.
+The person follows the audit on a local page. They first check the map of their software. Then its home is the same diagram with everything that was found, numbered and coloured by priority, over an index. They open any number to read the evidence, and can say that something is not a problem. More places sit beside it: Report is `report.md` as a document, Observe shows what each AI call records, and Improve is the improvement report. The person can also ask there to run the audit again. There are two files: `report.md` has the gaps, `improve.md` what to improve in the software itself.
 
 `<guide>` is `python ${CLAUDE_PLUGIN_ROOT}/scripts/guide.py`, `<scripts>` is `${CLAUDE_PLUGIN_ROOT}/scripts`, and `<repo>` is the repository root.
 
@@ -29,6 +29,8 @@ The person follows the audit on a local page. They first check the map of their 
   - not a problem: `{"finding": "<id>", "act": "no", "note": "<why>"}`, and `"act": "back"` to take that back
   - the end: `{"finish": true}`
 - To go on with an interrupted audit ("continue the audit"), run `<guide> open <repo>` without `--new`, then `next`, or the unfinished step below if the problems were not shown yet.
+- `next` can print `{"do": "audit"}`: the person asked for an audit on the page, the first one or a new one. Do steps 1 and 2 from the start, on the page that is open: `<guide> open <repo> --new --no-browser`. Follow the `note`, for example if it names one part of the repository. The page has already asked about a plan that is under way, so do not ask again and do not add `--drop-plan`. The earlier reports go to `.repo-audit/earlier/` by themselves.
+- If `<guide> problems` says that the audit belongs to the site of the implement skill, leave out step 3 and go on with the [implement skill](../implement/SKILL.md) at its command `next`.
 
 ## Steps
 

@@ -44,6 +44,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -59,13 +60,13 @@ from cases import Bad, Feature, features, lines, rewrite
 from check_findings import for_app
 from find_llm_calls import redact
 from plan import Plan
-from store import patient, read, utf8, write
+from store import load, patient, read, utf8, write
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parent / "ui/guide.html"
 FILES = {f"/fonts/{font.name}": (font, "font/woff2") for font in (HERE.parent / "ui/fonts").glob("*.woff2")} | {
     "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
-PAGE_VERSION = 3  # a page that is still open from an older version of the plugin is replaced
+PAGE_VERSION = 4  # a page that is still open from an older version of the plugin is replaced
 # What the audit found is only read. The person can say that something is not a problem, and take that back.
 FOUND = {"open": {"no": "no"}, "later": {"no": "no"}, "no": {"back": "open"}}
 # Work the person asked for: tracing, an eval, a grader. Where it can be, and what is possible there. The value is the next place.
@@ -130,9 +131,35 @@ class Guide:
 
     # ---- opening -----------------------------------------------------------
 
-    def reset(self, drop_plan: bool = False) -> None:
+    def prepare(self) -> None:
+        """The folder of the audit, which git ignores."""
+        self.audit.mkdir(exist_ok=True)
+        (self.audit / ".gitignore").write_text("*\n")
+
+    def idle(self) -> None:
+        """The site without an audit. The person can ask for one there."""
+        if read(self.file("state"), {}).get("phase") != "none":
+            self.prepare()
+            write(self.file("state"), {"phase": "none", "waiting": False, "ask": 0, "finish": False, "mode": "audit", "message": ""})
+
+    def set_aside(self) -> None:
+        """Keep the reports of the audit that a new one replaces."""
+        if not self.file("problems").is_file():
+            return
+        folder = self.audit / "earlier" / time.strftime("%Y-%m-%d-%H%M%S")
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("report.md", "improve.md", "plan.md"):
+            if (self.audit / name).is_file():
+                patient(os.replace, self.audit / name, folder / name)
+        if (self.audit / "findings.json").is_file():
+            shutil.copyfile(self.audit / "findings.json", folder / "findings.json")
+
+    def reset(self, drop_plan: bool = False, evaluating: bool = False) -> None:
         """Begin a new audit; what the person rejected last time stays in rejected.json."""
-        self.plan.archive(drop_plan)
+        # The site with the tabs Audit, Plan and Data stays that site, with an empty plan.
+        site, asked = self.plan.data is not None and not evaluating, read(self.file("state"), {}).get("asked") or {}
+        self.plan.archive(drop_plan or asked.get("drop", False))
+        self.set_aside()
         titles = {f["id"]: f["title"] for f in read(self.file("problems"), {}).get("findings", [])}
         kept = {r["id"]: r for r in read(self.file("rejected"), [])}
         for key, item in self.items().items():
@@ -143,7 +170,9 @@ class Guide:
         for name in ("map", "problems", "items", "mapanswer", "observe"):
             self.file(name).unlink(missing_ok=True)
         write(self.file("state"), {"phase": "map", "waiting": False, "ask": 0, "finish": False, "mode": "audit",
-                                   "message": "Reading the repository"})
+                                   "message": "Reading the repository", "begun": time.time()})
+        if site:
+            self.plan.start()
 
     def report(self) -> None:
         """Bring report.md and improve.md up to date with the page."""
@@ -178,10 +207,21 @@ class Guide:
 
     def bundle(self) -> dict:
         beat, findings, items = self.dir / "listening", read(self.file("problems"), {}).get("findings", []), self.items()
+        shown = self.file("problems").is_file()
         return {"page": PAGE_VERSION, "repo": self.repo.name, "state": self.state(), "map": read(self.file("map")),
                 "findings": [f | {"app": for_app(f)} for f in findings], "items": items, "improve": improvements(self.audit, findings, items),
                 "observe": read(self.file("observe")), "features": [f.view() for f in features(self.repo)], "plan": self.plan.view(),
-                "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6, "seen": self.seen()}
+                "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6, "seen": self.seen(),
+                "report": load(self.audit / "report.md") if shown else "", "audited": self.audited() if shown else 0,
+                "mapped": (read(self.file("mapanswer")) or {}).get("ok") is True}
+
+    def audited(self) -> float:
+        """When the audit on the page was made."""
+        if at := self.state().get("audited"):
+            return at
+        with contextlib.suppress(OSError):
+            return round((self.audit / "findings.json").stat().st_mtime)
+        return 0
 
     def seen(self) -> float:
         """When something last changed here. While Claude works, each of its commands leaves such a sign."""
@@ -248,7 +288,9 @@ class Guide:
                 raise Bad("work on these problems has begun; open a new audit to replace them")
             write(self.file("problems"), {"findings": data})
             write(self.file("items"), {f["id"]: {"state": "open", "note": ""} for f in data})
-            self.update(phase="problems", message="")
+            self.update(phase="problems", message="", audited=round(time.time()))
+            if self.plan.data:
+                self.plan.start()
             self.report()
 
     def add_found(self, findings: list, where: str) -> None:
@@ -389,7 +431,11 @@ class Guide:
     # ---- Claude's side of a problem ----------------------------------------------
 
     def job(self) -> dict | None:
-        """The oldest thing the person asked for that is not finished yet."""
+        """The oldest thing the person asked for that is not finished yet. A new audit replaces the rest, so it comes first."""
+        if asked := self.state().get("asked"):
+            return {"do": "audit", "note": asked["note"], "how": "Follow the audit skill (repo-evals-auditor:audit), steps 1 and 2, on the page that is open: "
+                    "begin with audit_session.py start, then 'guide.py open' with --new and --no-browser. The person chose this on the page, so do not ask again. "
+                    "After 'guide.py problems', run 'next' again."}
         waiting = [(i["since"], k, i) for k, i in self.items().items() if i["state"] in JOBS]
         if planned := self.plan.job():
             waiting.append((planned[0], "", planned[1]))
@@ -453,6 +499,24 @@ class Guide:
 
     # ---- the person's side ---------------------------------------------------------
 
+    def ask_audit(self, act: str, drop: bool, note: str) -> None:
+        """The person asks for an audit on the page, the first one or a new one, or takes that back."""
+        state, plan = self.state(), self.plan.data
+        asked = state.get("asked")
+        if act == "cancel":
+            if not asked or asked.get("taken"):
+                raise Bad("Claude has begun the audit already" if asked else "no audit was asked for")
+            return self.update(asked=None)
+        if act != "run" or asked or state["phase"] == "map":
+            raise Bad("an audit is under way already")
+        # Reading for questions, drawing and summaries can be dropped. Work on files must not stop halfway.
+        if (job := self.job()) and job["do"] not in ("questions", "draw", "close", "finish"):
+            raise Bad("Claude is working on something else now. Ask for the audit when it is your turn again")
+        under_way = bool(plan and plan["phase"] == "work")
+        if under_way and not drop:
+            raise Bad("a plan is under way. Say first that it can be put aside")
+        self.update(asked={"since": time.time(), "note": note, "drop": under_way}, finish=False)
+
     def record(self, body: dict, source: str) -> None:
         self.take(body, source)
         self.report()
@@ -468,8 +532,12 @@ class Guide:
                     raise Bad("say whether the map is right, and what is wrong if it is not")
                 write(self.file("mapanswer"), {"ok": body["ok"], "note": note, "source": source})
                 return self.update(waiting=False, message="Reading your answer")
-            if state["phase"] == "map":
-                raise Bad("the problems are not ready yet")
+            if body.get("audit"):
+                return self.ask_audit(body["audit"], body.get("drop") is True, note)
+            if state.get("asked"):
+                raise Bad("a new audit is about to start. Take that back first")
+            if state["phase"] in ("none", "map"):
+                raise Bad("there is no audit yet" if state["phase"] == "none" else "the problems are not ready yet")
             if body.get("plan"):
                 return self.plan.record(body, note)
             if (body.get("observe") or body.get("act") == "start") and state.get("mode") == "audit" and not self.plan.data:
@@ -580,9 +648,8 @@ def serve(guide: Guide) -> None:
 
 def open_page(guide: Guide, new: bool, browser: bool, drop_plan: bool = False, evaluating: bool = False) -> int:
     if new or not guide.file("state").is_file():
-        (guide.audit).mkdir(exist_ok=True)
-        (guide.audit / ".gitignore").write_text("*\n")
-        guide.reset(drop_plan)
+        guide.prepare()
+        guide.reset(drop_plan, evaluating)
     if evaluating:
         with guide.locked():
             guide.update(mode="evaluate")
@@ -642,6 +709,11 @@ def next_job(guide: Guide, wait: float, short=lambda job: job) -> int:
                 print(json.dumps({"do": "nothing", "why": "a newer 'next' is waiting now, and it gets the job"}))
                 return 0
             if job := guide.job():
+                if job["do"] == "audit":
+                    with guide.locked():
+                        if not (asked := guide.state().get("asked")):
+                            continue  # taken back in this moment
+                        guide.update(asked=asked | {"taken": True})
                 print(json.dumps(short(job), indent=1, ensure_ascii=False))
                 return 0
             if time.time() >= end:
@@ -806,6 +878,8 @@ def main() -> int:
             guide.report()
         if args.action in ("observe", "script", "problems", "plan", "change", "stuck"):
             print("Shown to the person.")
+        if args.action == "problems" and guide.plan.data:
+            print("This audit belongs to the site of the implement skill: leave out the end of the audit skill, and go on with 'implement.py next'.")
         return 0
     except (Bad, json.JSONDecodeError) as error:
         print(f"error: {error}", file=sys.stderr)

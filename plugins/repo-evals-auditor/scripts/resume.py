@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SessionStart hook: after /clear, or after a long conversation was shortened, say that a plan is under way.
+"""SessionStart hook: after /clear, or after a long conversation was shortened, say that a plan or an audit is under way.
 
 What it prints is added to Claude's context. It starts nothing: the person still says when to go on.
 """
@@ -14,6 +14,12 @@ def main() -> None:
     if not path:
         return
     data = json.loads(path.read_text(encoding="utf-8"))
+    if data["phase"] == "before":
+        state = json.loads(path.with_name("state.json").read_text(encoding="utf-8"))
+        if state["phase"] == "map" or state.get("asked"):
+            print(f"An audit that the person started on the page of the repo-evals-auditor plugin is under way in {path.parents[2]}. What it found so far is saved on disk. "
+                  "When the person wants to go on, load the skill repo-evals-auditor:audit again before anything else, and follow its part on an interrupted audit. Until then, do nothing about it.")
+        return
     if data["phase"] == "audit" or data.get("closing"):
         return
     print(f"An implementation plan of the repo-evals-auditor plugin is under way in {path.parents[2]}. All of it is saved on disk. "

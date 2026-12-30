@@ -7,7 +7,7 @@ description: Turns a finished repository audit into working tracing, tests, data
 
 The audit says what the tests, evals, data and recording miss. This skill builds that with the person, one approved step at a time, and leaves a repository that has tracing, tests, datasets and evals and works without this plugin. It does not change what the software does: what is wrong there goes to the improvement report, `.repo-audit/improve.md`, which is the person's to use.
 
-The person follows it on a local page. A column on the left always shows the plan: empty at first, then steps, substeps and checks that turn green. Beside it are three tabs: **Audit** (summary, diagram, what was found, what is recorded, the improvement report), **Plan** (decide, approve, go step by step) and **Data** (annotate answers, correct examples, validate, score).
+The person follows it on a local page. A column on the left always shows the plan: empty at first, then steps, substeps and checks that turn green. Beside it are three tabs: **Audit** (run the audit, or read it: summary, diagram, what was found, the report, what is recorded, the improvement report; or run it again), **Plan** (decide, approve, go step by step) and **Data** (annotate answers, correct examples, validate, score).
 
 ## Rules
 
@@ -37,6 +37,7 @@ This conversation only coordinates. The work of a step is done by helpers that s
 - `<implement> found <repo> --substep <step>/<substep>` adds what you saw on the way to the improvement report: bugs, fixes and other things worth knowing. Use it as soon as you see something; [building.md](references/building.md) has the format.
 - `<implement> say <repo> "<text>"` shows what you are doing, in the band at the top of the page. Update it at each substep and in between when a job takes long, in plain words, without "Claude is". After ten minutes without any sign the page tells the person that you are silent.
 - If the person answers in the chat, record it with `<implement> answer <repo> '<json>'`:
+  - an audit: `{"audit": "run", "note": ""}`, with `"drop": true` only if they said that the plan under way can be put aside; `{"audit": "cancel"}` takes it back before you began
   - scope: `{"plan": "begin", "scope": ["<problem id>"], "calls": ["<AI call id>"], "note": ""}`
   - decisions: `{"plan": "answers", "answers": {"<question id>": {"option": "<label, or empty>", "note": ""}}}`
   - the draft: `{"plan": "approve"}`, or `{"plan": "revise", "note": "..."}`
@@ -46,7 +47,7 @@ This conversation only coordinates. The work of a step is done by helpers that s
 
 ## Start
 
-1. `<implement> open <repo>` and give the person the address. If it says there is no audit, offer to run the [audit skill](../audit/SKILL.md) first. If it says that nobody checked what is recorded, do step 1.5 of the audit skill, then open again.
+1. `<implement> open <repo>` and give the person the address. If it says that there is no audit yet, tell them that the Audit tab has the button to run it, and go to point 3. If it says that nobody checked what is recorded, do step 1.5 of the audit skill, then open again.
 2. While the person reads the Audit tab, prepare the questions as in [planning.md](references/planning.md).
 3. Take jobs from `<implement> next <repo>` until it prints `{"do": "close"}`.
 
@@ -56,6 +57,7 @@ To go on after an interruption ("continue the plan"), run `<implement> open`, th
 
 | `do` | What it asks | Read |
 | --- | --- | --- |
+| `audit` | Run the audit, the first one or a new one, then go on with `next` | [the audit skill](../audit/SKILL.md), steps 1 and 2 |
 | `questions` | Prepare what only the person can decide | [planning.md](references/planning.md) |
 | `write-plan` | Write the plan, or write it again from the note | [planning.md](references/planning.md) |
 | `draw` | Draw the diagrams of a plan that has none | "The diagrams" in [planning.md](references/planning.md) |

@@ -89,8 +89,12 @@ class Plan:
             (self.guide.audit / "plan.md").write_text(self.index(data), encoding="utf-8")
 
     def start(self) -> None:
-        if self.data is None:
-            self.save({"phase": "audit", "since": time.time(), "scope": [], "calls": [], "note": "", "questions": None, "skipped": {},
+        """Begin at the audit. While there is none to read, the plan waits for it."""
+        data, phase = self.data, "audit" if self.guide.file("problems").is_file() else "before"
+        if data and data["phase"] == "before":
+            self.save(data | {"phase": phase, "since": time.time()})
+        elif data is None:
+            self.save({"phase": phase, "since": time.time(), "scope": [], "calls": [], "note": "", "questions": None, "skipped": {},
                        "answers": {}, "plan": None, "steps": {}, "parts": {}})
 
     def archive(self, force: bool) -> None:

@@ -76,6 +76,7 @@ button.num{min-height:0;text-align:center}button.num:hover:not(:disabled){border
 .num.low,button.num.low:hover{background:var(--cream);border-color:var(--soft);color:var(--ink)}
 .num.off,button.num.off:hover{background:#c4dccb;color:#0f4a32}.num.aside,button.num.aside:hover{background:transparent;border-color:var(--field);color:var(--soft)}
 .dark .num.aside{color:var(--mist);border-style:dashed}
+.auditbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;margin-bottom:16px}.auditline{display:flex;align-items:center;gap:14px;font-size:14px;margin-inline-start:auto}.auditline button{min-height:34px;padding-block:4px}
 .legend{display:grid;gap:5px;list-style:none;margin:0;padding:0;font-size:13.5px}.legend li{display:flex;gap:8px;align-items:center}
 .legend .num{min-width:13px;width:13px;height:13px;border-radius:4px;padding:0}
 .mapcols{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px;align-items:start}
@@ -364,7 +365,7 @@ function checkMap() {
   const answer = data.state.waiting && el('div', {class: 'card'}, h(3, 'Is the map right?'), noteBox(key, 'Anything missing or wrong? (optional)', set),
     el('div', {class: 'do'}, main('Looks right, find problems', () => send({ok: true, ask: data.state.ask, note: drafted(key).note}), {disabled: busy}), wrong), error && el('p', {class: 'err', role: 'alert'}, error));
   set();
-  return [el('section', {class: 'dark glow'}, el('div', {class: 'lead'}, el('div', {}, eye('Your software'), h(1, 'Is this how ', dim('it works?')), el('p', {}, data.map.summary))),
+  return [el('section', {class: 'dark glow'}, el('div', {class: 'lead'}, el('div', {}, eye('Your software'), data.mapped && !data.state.waiting ? h(1, 'Claude is ', dim('looking for gaps')) : h(1, 'Is this how ', dim('it works?')), el('p', {}, data.map.summary))),
     el('div', {class: 'mapcols'}, el('div', {}, diagram(s.id, id => { picked = id; draw(); document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({preventScroll: true}); }),
       el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see its details.')), el('div', {class: 'stack'}, answer, systemBox(s))))];
 }
@@ -627,14 +628,15 @@ function evalsView() {
 }
 
 /* ---- the frame ---- */
-const TABS = {observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+const TABS = {report: ['Report', () => [plainBar(), ...reportView()]], observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
 // Answers are judged and scored here only for the evaluate skill, or if that was begun before.
 const evaluating = () => data.state.mode !== 'audit' || (data.features || []).length > 0;
+const plainBar = () => canAsk() && el('div', {class: 'auditbar'}, auditLine());
 function tabs() {
   if (building()) return planTabs();
-  const show = data.state.phase !== 'map', left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
+  const show = !data.state.asked && data.state.phase !== 'map', left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
   $('tabs').hidden = !show;
-  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
+  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => k === 'report' ? data.report : evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
     el('button', {'aria-current': (where.tab || '') === k && 'page', on: () => go(k ? {tab: k} : {})}, name, k === 'review' && left > 0 && el('i', {'aria-label': 'needs you'}, '●'))));
 }
 function go(to, back) {
@@ -660,8 +662,10 @@ let turnKey = '';
 // Who has the next move, in the band under the title: how it looks, what it says, where it leads, and since when.
 function whoseTurn() {
   const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0], work = (data.features || []).find(f => f.state === 'collecting' || f.suggest || f.evaluate);
+  if (state.asked) return quiet > 12 && !state.asked.taken ? ['lost', 'It is not listening. Write "continue the audit" in Claude Code, and the audit starts.'] : ['busy', 'starting the audit', null, state.asked.since];
+  if (state.phase === 'none') return ['you', 'start the audit', {tab: 'audit'}];
+  if (state.phase === 'map') return state.waiting ? ['you', 'check the map of your software', building() && {tab: 'audit'}] : ['busy', state.message || 'reading your code', null, state.begun];
   if (building() && !turn.length) return planStatus();
-  if (state.phase === 'map') return state.waiting ? ['you', 'check the map of your software'] : ['busy', state.message || 'reading your code'];
   if (turn.length) return ['you', turn.length === 1 ? `problem ${turn[0].number}: ${STATE[item(turn[0]).state][0].toLowerCase()}` : `problems ${turn.map(f => f.number).join(', ')}`, turn.find(f => f.id !== where.id)];
   if ((data.features || []).some(f => ['script', 'stuck'].includes(f.state))) return ['you', 'see Review'];
   if (first) return ['busy', `problem ${first.number}: ${state.message || STATE[item(first).state][0].replace('Claude is ', '').toLowerCase()}`, null, item(first).since];
@@ -673,11 +677,11 @@ function whoseTurn() {
 }
 function status() {
   let [kind, text, to, since] = whoseTurn(), head = HEADS[kind];
-  const go_on = building() ? 'continue the plan' : 'continue the audit', still = Date.now() / 1000 - data.seen;
+  const go_on = building() && data.plan.phase !== 'before' ? 'continue the plan' : 'continue the audit', still = Date.now() / 1000 - data.seen;
   // A page cannot see Claude, only its signs. After a long silence it must not go on saying that Claude works.
   if (kind === 'busy' && !data.listening && still > SILENT) { kind = 'lost'; head = `No sign from Claude for ${Math.floor(still / 60)} min`; text = `It may still be busy with: ${text}. If nothing moves, write "${go_on}" in Claude Code.`; since = 0; }
   if (kind === 'you' && quiet > 12) text += `. Claude Code is not listening now: write "${go_on}" there afterwards`;
-  if (to && to.tab && (to.tab === where.tab || to.tab === place() || place() === 'data' && to.id === where.id || place() === 'audit' && to.tab === 'plan')) to = null;
+  if (to && to.tab && (to.tab === where.tab || to.tab === place() || place() === 'data' && to.id && to.id === where.id || place() === 'audit' && to.tab === 'plan')) to = null;
   const time = kind === 'busy' && since ? ago(since) : '', key = JSON.stringify([kind, head, text, to && [to.tab, to.id, to.step]]);
   if ($('turntime').textContent !== time) $('turntime').textContent = time;
   if (key === turnKey) return;
@@ -693,7 +697,7 @@ function draw() {
   if (!data) return;
   $('repo').textContent = data.repo;
   const f = where.id && problem(where.id), typing = document.activeElement?.tagName === 'TEXTAREA' && [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
-  const body = data.state.phase === 'map' ? checkMap() : building() ? planBody() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : homeView();
+  const body = building() ? planBody() : noAudit() || (where.tab === 'again' ? againView() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : [plainBar(), ...homeView()]);
   // Parts that were unfolded stay so. Several can have the same words, so their order counts too.
   const folds = () => { const n = {}; return [...document.querySelectorAll('main details > summary')].map(s => [s.textContent + (n[s.textContent] = (n[s.textContent] || 0) + 1), s.parentNode]); };
   const open = new Map(folds().map(([k, d]) => [k, d.open])), column = $('plan').scrollTop;

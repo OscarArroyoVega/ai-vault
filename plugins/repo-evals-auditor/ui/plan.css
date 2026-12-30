@@ -73,3 +73,11 @@ a{color:var(--orangeink);text-underline-offset:4px}
 .words{border-color:rgba(140,160,148,.4)!important;margin-top:12px}.words summary{font-weight:450;font-size:13.5px}.dark .words li{border-color:rgba(180,196,185,.25)}
 .stepmap{margin:4px 0 14px;border:0!important}.card>.stepmap:only-child{margin:0}.card>.stepmap:only-child:not([open])>summary{padding-bottom:0}.stepmap>summary{padding-top:0;color:var(--orangeink)}
 .picture .card{margin-top:16px;color:var(--ink)}.picture .card .eye{color:var(--orangeink)}.picture .card .soft{color:var(--soft)}
+/* The audit: before there is one, and the report as a document. */
+div.pline{cursor:default}.psteps .cur>.psub{margin:4px 0 8px 44px;padding:8px 11px}
+.stage{padding:14px 0;border-top:1px solid var(--line)}.eye+.stage{border:0;padding-top:4px}.stage:last-child{padding-bottom:0}.stage p{margin:3px 0 0}.stage h3{margin:0}
+.doc{max-width:none;padding:26px 34px 34px}.doc>p,.doc>ul{max-width:76ch}.doc h1{font-size:30px;margin:6px 0 12px}.doc h2{font-size:23px;margin:34px 0 10px;padding-top:22px;border-top:1px solid var(--line)}.doc h3{font-size:17.5px;margin:26px 0 6px}.doc h3 .link{font:inherit;text-align:start}
+.doc ul{padding-inline-start:20px}.doc li{margin:5px 0}.doc table{width:100%;border-collapse:collapse;margin:8px 0 12px;font-size:14.5px}.doc th{text-align:start;font-weight:560}.doc .scroll{overflow-x:auto}.doc th,.doc td,.doc th:nth-child(n),.doc td:nth-child(n){width:auto;background:none;padding:8px 18px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}.doc code{overflow-wrap:anywhere}.doc .dark{padding:20px;margin:12px 0}
+.docbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 20px}.docbar p{margin:0}
+.doc td code{overflow-wrap:normal}
+@media(max-width:760px){.doc{padding:18px}.auditline{margin:0}.doc table{display:table;min-width:600px}.doc thead{display:table-header-group}.doc tbody{display:table-row-group}.doc tr{display:table-row}.doc th:nth-child(n),.doc td:nth-child(n){display:table-cell;border-bottom:1px solid var(--line)}}
