@@ -13,12 +13,20 @@ import sys
 from pathlib import Path
 
 from find_llm_calls import redact, walk
+from store import utf8
 
-AREAS = {"test", "eval", "dataset", "guardrail", "observability", "feedback", "rl"}
+# Closing one of these changes what the software does. They go to the improvement report, never into a plan.
+APP_AREAS = {"bug", "guardrail", "rl", "other"}
+AREAS = {"test", "eval", "dataset", "observability", "feedback"} | APP_AREAS
 SEVERITIES = {"high", "medium", "low"}
 TEXT = ("id", "title", "why", "action")
 SLACK = 3
 STEP_CHARS = 90
+
+
+def for_app(finding: dict) -> bool:
+    """Whether this is about the software itself, and not about how it is tested, measured or recorded."""
+    return finding.get("area") in APP_AREAS
 
 
 def squash(text: str) -> str:
@@ -95,12 +103,13 @@ def check(finding: dict, repo: Path, files: dict) -> list[str]:
 
 
 def main() -> int:
+    utf8()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("findings")
     ap.add_argument("--repo", required=True)
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
-    data = json.loads(Path(args.findings).read_text())
+    data = json.loads(Path(args.findings).read_text(encoding="utf-8"))
     findings = data if isinstance(data, list) else data["findings"]
     files = {rel: Path(path) for path, rel in walk(str(repo), include_tests=True, max_bytes=5_000_000)
              if not rel.startswith(".repo-audit/")}

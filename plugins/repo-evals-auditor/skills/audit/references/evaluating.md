@@ -56,9 +56,11 @@ The person pressed "Run the eval", which approves its cost. Run `<guide> evaluat
 
 Never read a result as more than it is: with 50 examples, only large changes show.
 
-## `miss-<id>` and `grader-<feature>`
+## `grader-<feature>`
 
-A `miss` is a failed test example the person wants fixed. It has moved to the tuning side, because an example you worked on cannot measure your work. Fix the cause, not the one sentence, then ask the person to run the eval again. A `grader` problem means the grader and the person disagree: correct the grader, never the person's verdict.
+The grader and the person disagree: correct the grader, never the person's verdict.
+
+A test example that the app fails is not a job. The person can add it to the improvement report, and it then moves to the tuning side, because whoever fixes it reads it and it cannot measure that fix.
 
 ## `record-<call>`: record what is missing
 

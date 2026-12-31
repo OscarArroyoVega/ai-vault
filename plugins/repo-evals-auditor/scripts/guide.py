@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""The guided interface: a local page with a map of problems, each solved on its own.
+"""The guided interface: a local page with what the audit found, and with the recorded answers of an AI feature.
 
-Preparing the audit:
-    guide.py open <repo> [--new] [--no-browser]   start the page and print its address
+The audit, which changes nothing:
+    guide.py open <repo> [--no-browser]           open the site, print its address, and say what is on it: an audit,
+                                                  one that is not finished, or none yet
+    guide.py open <repo> --new [--no-browser] [--drop-plan]
+                                                  begin a new audit there
+    guide.py open <repo> --evaluate [--new]       the smaller page of the evaluate skill, without a plan
     guide.py say <repo> "<text>"                  show what is being worked on now
     guide.py ask <repo> map                       show the map, wait, and print the answer
     guide.py problems <repo>                      show the checked findings on the map and in the index
 
-Working on problems, in the order the person picks them:
+Tracing and evals that the person asked for on the page, in that order:
     guide.py next <repo>                          wait for the next job and print it as JSON
     guide.py plan <repo> --finding ID             show the plan in .repo-audit/plans/ID.json for approval
     guide.py run <repo> --finding ID --label "<text>" [--should-fail] -- <command>
@@ -42,6 +46,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -52,13 +57,21 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from build_report import build, improvements
 from cases import Bad, Feature, features, lines, rewrite
+from check_findings import for_app
 from find_llm_calls import redact
+from plan import Plan
+from store import load, patient, read, utf8, write
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parent / "ui/guide.html"
-FONTS = {f"/fonts/{font.name}": font for font in (HERE.parent / "ui/fonts").glob("*.woff2")}
-# Where a problem can be, and what the person may do there. The value is the next place.
+FILES = {f"/fonts/{font.name}": (font, "font/woff2") for font in (HERE.parent / "ui/fonts").glob("*.woff2")} | {
+    "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
+PAGE_VERSION = 5  # a page that is still open from an older version of the plugin is replaced
+# What the audit found is only read. The person can say that something is not a problem, and take that back.
+FOUND = {"open": {"no": "no"}, "later": {"no": "no"}, "no": {"back": "open"}}
+# Work the person asked for: tracing, an eval, a grader. Where it can be, and what is possible there. The value is the next place.
 ACTIONS = {
     "open": {"fix": "planning", "later": "later", "no": "no"},
     "later": {"fix": "planning", "no": "no"},
@@ -67,6 +80,7 @@ ACTIONS = {
     "review": {"keep": "solved", "redo": "fixing", "undo": "undoing"},
     "solved": {"redo": "fixing", "undo": "undoing"},  # a fault can show up after the fix was kept
     "stuck": {"reply": None, "later": "later"},  # a reply goes back to where the question came from
+    "planned": {}, "shown": {},  # solved, or shown by a test, in a step of the implementation plan, see plan.py
 }
 FIELDS = {"input": "input", "output": "output", "model": "model", "version": "prompt version", "cost": "tokens and cost",
           "time": "time taken", "error": "errors", "request_id": "request ID"}
@@ -77,22 +91,12 @@ IDLE_LIMIT = 12 * 60 * 60
 NO_ANSWER = 3
 
 
-def read(path: Path, default=None):
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else default
-
-
-def write(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}")
-    part.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(part, path)
-
-
 class Guide:
     def __init__(self, repo: Path):
         self.repo = repo.resolve()
         self.audit = self.repo / ".repo-audit"
         self.dir = self.audit / "guide"
+        self.plan = Plan(self)
 
     def file(self, name: str) -> Path:
         return self.dir / f"{name}.json"
@@ -104,7 +108,7 @@ class Guide:
         lock, end = self.dir / "lock", time.time() + 10
         while True:
             try:
-                lock.touch(exist_ok=False)
+                patient(lambda: lock.touch(exist_ok=False))  # Windows also refuses while the last one is being deleted
                 break
             except FileExistsError:
                 if time.time() > end:  # left behind by a process that was stopped
@@ -113,7 +117,7 @@ class Guide:
         try:
             yield
         finally:
-            lock.unlink(missing_ok=True)
+            patient(lambda: lock.unlink(missing_ok=True))
 
     def state(self) -> dict:
         state = read(self.file("state"))
@@ -129,8 +133,34 @@ class Guide:
 
     # ---- opening -----------------------------------------------------------
 
-    def reset(self) -> None:
+    def prepare(self) -> None:
+        """The folder of the audit, which git ignores."""
+        self.audit.mkdir(exist_ok=True)
+        (self.audit / ".gitignore").write_text("*\n")
+
+    def idle(self) -> None:
+        """The site without an audit. The person can ask for one there."""
+        if read(self.file("state"), {}).get("phase") != "none":
+            self.prepare()
+            write(self.file("state"), {"phase": "none", "waiting": False, "ask": 0, "finish": False, "mode": "audit", "message": ""})
+
+    def set_aside(self) -> None:
+        """Keep the reports of the audit that a new one replaces."""
+        if not self.file("problems").is_file():
+            return
+        folder = self.audit / "earlier" / time.strftime("%Y-%m-%d-%H%M%S")
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("report.md", "improve.md", "plan.md"):
+            if (self.audit / name).is_file():
+                patient(os.replace, self.audit / name, folder / name)
+        if (self.audit / "findings.json").is_file():
+            shutil.copyfile(self.audit / "findings.json", folder / "findings.json")
+
+    def reset(self, drop_plan: bool = False, evaluating: bool = False) -> None:
         """Begin a new audit; what the person rejected last time stays in rejected.json."""
+        asked = read(self.file("state"), {}).get("asked") or {}
+        self.plan.archive(drop_plan or asked.get("drop", False))
+        self.set_aside()
         titles = {f["id"]: f["title"] for f in read(self.file("problems"), {}).get("findings", [])}
         kept = {r["id"]: r for r in read(self.file("rejected"), [])}
         for key, item in self.items().items():
@@ -140,8 +170,24 @@ class Guide:
         write(self.file("rejected"), list(kept.values()))
         for name in ("map", "problems", "items", "mapanswer", "observe"):
             self.file(name).unlink(missing_ok=True)
-        write(self.file("state"), {"phase": "map", "waiting": False, "ask": 0, "finish": False,
-                                   "message": "Reading the repository"})
+        write(self.file("state"), {"phase": "map", "waiting": False, "ask": 0, "finish": False, "mode": "audit",
+                                   "message": "Reading the repository", "begun": time.time()})
+        if not evaluating:  # an empty plan makes the page the site with the tabs Audit, Plan and Data
+            self.plan.start()
+
+    def report(self) -> None:
+        """Bring report.md and improve.md up to date with the page."""
+        if self.file("problems").is_file() and (self.audit / "map.json").is_file():
+            build(self.audit)
+
+    def git(self, *args) -> str:
+        done = subprocess.run(["git", "-C", self.repo, *args], capture_output=True, text=True, errors="replace", encoding="utf-8")
+        return done.stdout if not done.returncode else ""
+
+    def known(self, commit: str, names: list) -> list[str]:
+        """Which of these files the repository already had at that commit."""
+        there = set(self.git("ls-tree", "-r", "-z", "--name-only", commit or "HEAD", "--", *names).split("\0")) if names else set()
+        return [n for n in names if n in there]
 
     def address(self) -> str | None:
         """The address of a page that is already running here, or None."""
@@ -151,19 +197,40 @@ class Guide:
         request = urllib.request.Request(f"http://127.0.0.1:{server['port']}/data", headers={"X-Key": server["key"]})
         try:
             # No proxy: this is always the local machine.
-            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=2).close()
-        except (urllib.error.URLError, OSError):
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=2) as reply:
+                if json.loads(reply.read())["data"].get("page") != PAGE_VERSION:
+                    return None
+        except (urllib.error.URLError, OSError, ValueError, KeyError):
             return None
         return f"http://127.0.0.1:{server['port']}/#{server['key']}"
 
     # ---- what the page shows -------------------------------------------------
 
     def bundle(self) -> dict:
-        beat = self.dir / "listening"
-        return {"repo": self.repo.name, "state": self.state(), "map": read(self.file("map")),
-                "findings": read(self.file("problems"), {}).get("findings", []), "items": self.items(),
-                "observe": read(self.file("observe")), "features": [f.view() for f in features(self.repo)],
-                "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6}
+        beat, findings, items = self.dir / "listening", read(self.file("problems"), {}).get("findings", []), self.items()
+        shown = self.file("problems").is_file()
+        return {"page": PAGE_VERSION, "repo": self.repo.name, "state": self.state(), "map": read(self.file("map")),
+                "findings": [f | {"app": for_app(f)} for f in findings], "items": items, "improve": improvements(self.audit, findings, items),
+                "observe": read(self.file("observe")), "features": [f.view() for f in features(self.repo)], "plan": self.plan.view(),
+                "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6, "seen": self.seen(),
+                "report": load(self.audit / "report.md") if shown else "", "audited": self.audited() if shown else 0,
+                "mapped": (read(self.file("mapanswer")) or {}).get("ok") is True}
+
+    def audited(self) -> float:
+        """When the audit on the page was made."""
+        if at := self.state().get("audited"):
+            return at
+        with contextlib.suppress(OSError):
+            return round((self.audit / "findings.json").stat().st_mtime)
+        return 0
+
+    def seen(self) -> float:
+        """When something last changed here. While Claude works, each of its commands leaves such a sign."""
+        times = [0.0]
+        for file in self.dir.glob("*.json"):
+            with contextlib.suppress(OSError):
+                times.append(file.stat().st_mtime if file.name != "server.json" else 0)
+        return round(max(times), 1)
 
     def context(self, evidence: dict) -> dict:
         """The quoted line with its neighbours, read from the file itself."""
@@ -203,13 +270,16 @@ class Guide:
     def show_problems(self) -> None:
         findings = self.audit / "findings.json"
         check = subprocess.run([sys.executable, HERE / "check_findings.py", findings, "--repo", self.repo],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, encoding="utf-8")
         if check.returncode:
             raise Bad(f"the findings do not pass the evidence check yet:\n{check.stdout}{check.stderr}")
         data = read(findings)
         data = data if isinstance(data, list) else data["findings"]
         order = {"high": 0, "medium": 1, "low": 2}
-        data = sorted(data, key=lambda f: order[f["severity"]])
+        ids = {f["id"] for f in data}
+        # What was found after the audit stays when the audit's own findings are corrected and shown again.
+        later = [f for f in read(self.file("problems"), {}).get("findings", []) if f.get("found") and f["id"] not in ids]
+        data = sorted(data, key=lambda f: order[f["severity"]]) + later
         for number, finding in enumerate(data, 1):
             finding["number"] = number  # the same number as in report.md
             finding["evidence"] = [self.context(e) for e in finding["evidence"]]
@@ -219,7 +289,23 @@ class Guide:
                 raise Bad("work on these problems has begun; open a new audit to replace them")
             write(self.file("problems"), {"findings": data})
             write(self.file("items"), {f["id"]: {"state": "open", "note": ""} for f in data})
-            self.update(phase="problems", message="")
+            self.update(phase="problems", message="", audited=round(time.time()))
+            if self.plan.data:  # not for the evaluate skill
+                self.plan.start()
+            self.report()
+
+    def add_found(self, findings: list, where: str) -> None:
+        """Add what was found after the audit, for the improvement report. It is not solved here."""
+        data, items = read(self.file("problems"), {"findings": []}), self.items()
+        number = max((f["number"] for f in data["findings"]), default=0)
+        for finding in findings:
+            if finding["id"] in items:
+                raise Bad(f"there is already a problem {finding['id']!r}")
+            number += 1
+            data["findings"].append(finding | {"number": number, "found": where, "evidence": [self.context(e) for e in finding["evidence"]]})
+            items[finding["id"]] = {"state": "open", "note": ""}
+        write(self.file("problems"), data)
+        write(self.file("items"), items)
 
     # ---- what is recorded --------------------------------------------------------
 
@@ -262,14 +348,14 @@ class Guide:
         return found
 
     def add_problem(self, key: str, note: str, place: dict, **finding) -> None:
-        """A problem that came up after the audit. The person asked for it, so planning starts at once."""
+        """Tracing or an eval that the person asked for on the page, so planning starts at once."""
         data, items = read(self.file("problems"), {"findings": []}), self.items()
         if items.get(key, {}).get("state") not in (None, "solved"):
             raise Bad("this is already on the map of problems")
         data["findings"] = [f for f in data["findings"] if f["id"] != key]
         number = max((f["number"] for f in data["findings"]), default=0) + 1
         evidence = self.context({k: place[k] for k in ("file", "line", "quote")})
-        data["findings"].append({"id": key, "number": number, "evidence": [evidence]} | finding)
+        data["findings"].append({"id": key, "number": number, "asked": True, "evidence": [evidence]} | finding)
         items[key] = {"state": "planning", "note": note, "since": time.time(), "runs": []}
         write(self.file("problems"), data)
         write(self.file("items"), items)
@@ -315,6 +401,8 @@ class Guide:
             feature.decide(body.get("case"), body.get("example") or {})
         elif act == "skip" and state == "ready":
             feature.decide(body.get("case"), None)
+        elif act in ("edit", "remove") and state == "ready":
+            feature.change(body.get("case"), (body.get("example") or {}) if act == "edit" else None, note)
         elif act == "suggest" and state == "ready":
             feature.update(suggest=time.time(), problem="")
         elif act == "evaluate" and state == "ready":
@@ -327,9 +415,10 @@ class Guide:
                              action="Write an eval that runs the feature on the approved test examples and grades each answer in code.", fix="Build the eval from the approved examples")
         elif act == "miss":
             example = feature.spend(body.get("case"))
-            self.add_problem(f"miss-{example['id']}", note, info, area="eval", severity="medium", title=f"{info['name']} fails: {example['input'][:80]}",
-                             why=f"Expected: {example['expected']}", action="Find why this answer fails and fix the cause, not only this case. It is now a tuning example.",
-                             fix="Fix the cause of this failed example")
+            self.add_found([{"id": f"miss-{example['id']}", "area": "bug", "severity": "medium", "title": f"{info['name']} fails: {example['input'][:80]}",
+                             "why": f"The answer is not good. A good answer: {example['expected']}", "fix": "Fix the cause of this failed example",
+                             "action": "Find why this answer fails and fix the cause, not only this case. Then run the eval again.",
+                             "evidence": [{k: info[k] for k in ("file", "line", "quote")}]}], "by the eval")
         elif act == "grader":
             wrong = (lines(feature.file("runs.jsonl")) or [{}])[-1].get("disagree")
             if not wrong:
@@ -342,9 +431,16 @@ class Guide:
 
     # ---- Claude's side of a problem ----------------------------------------------
 
-    def job(self) -> dict | None:
-        """The oldest thing the person asked for that is not finished yet."""
+    def job(self, ahead: bool = True) -> dict | None:
+        """The oldest thing the person asked for that is not finished yet. A new audit replaces the rest, so it comes first.
+        `ahead` prepares the questions of a plan while the person still reads the audit."""
+        if asked := self.state().get("asked"):
+            return {"do": "audit", "note": asked["note"], "how": "Follow the audit skill (repo-evals-auditor:audit), steps 1 and 2, on the page that is open: "
+                    "begin with audit_session.py start, then 'guide.py open' with --new and --no-browser. The person chose this on the page, so do not ask again. "
+                    "After 'guide.py problems', run 'next' again."}
         waiting = [(i["since"], k, i) for k, i in self.items().items() if i["state"] in JOBS]
+        if planned := self.plan.job(ahead):
+            waiting.append((planned[0], "", planned[1]))
         for feature in features(self.repo):
             info = feature.info
             base = {"feature": feature.id, "good": info["good"], "file": info["file"], "line": info["line"]}
@@ -382,27 +478,52 @@ class Guide:
         self.move(key, ("planning",), state="approve", plan=plan, note="", question="")
 
     def show_change(self, key: str, commit: str, summary: str) -> None:
+        change = self.change(commit, summary)
+        planned = (self.items().get(key, {}).get("plan") or {}).get("files", [])
+        change["unplanned"] = [name for name in change.pop("touched") if name not in planned]
+        self.move(key, ("fixing",), state="review", note="", question="", change=change)
+
+    def change(self, commit: str, summary: str, most: int = 200_000) -> dict:
+        """What a commit changed, as git holds it and not as somebody describes it."""
         if not re.fullmatch(r"[0-9a-f]{7,40}", commit or ""):
             raise Bad("--commit must be a commit id")
 
         def git(*args) -> str:
-            # The page shows what git holds, not a description of it.
-            shown = subprocess.run(["git", "-C", self.repo, "show", "--format=", "--no-color", "--no-ext-diff", *args, commit],
+            shown = subprocess.run(["git", "-C", self.repo, "show", "--format=", "--no-color", "--no-ext-diff", "--no-renames", *args, commit],
                                    capture_output=True, text=True, errors="replace", encoding="utf-8")
             if shown.returncode:
                 raise Bad(f"git cannot show {commit}: {shown.stderr.strip()}")
             return shown.stdout
 
-        diff, item = git(), self.items().get(key, {})
-        touched = [name for name in git("--name-only").splitlines() if name]
-        planned = (item.get("plan") or {}).get("files", [])
-        self.move(key, ("fixing",), state="review", note="", question="", change={
-            "commit": commit, "summary": summary or "", "diff": diff[:200_000], "cut": len(diff) > 200_000,
-            "unplanned": [name for name in touched if name not in planned]})
+        diff, inside = git(), self.git("rev-parse", "--show-prefix").strip()  # the audit may cover one folder of a repository
+        return {"commit": commit, "summary": summary or "", "diff": diff[:most], "cut": len(diff) > most,
+                "touched": [name.removeprefix(inside) for name in git("--name-only").splitlines() if name]}
 
     # ---- the person's side ---------------------------------------------------------
 
+    def ask_audit(self, act: str, drop: bool, note: str) -> None:
+        """The person asks for an audit on the page, the first one or a new one, or takes that back."""
+        state, plan = self.state(), self.plan.data
+        asked = state.get("asked")
+        if act == "cancel":
+            if not asked or asked.get("taken"):
+                raise Bad("Claude has begun the audit already" if asked else "no audit was asked for")
+            return self.update(asked=None)
+        if act != "run" or asked or state["phase"] == "map":
+            raise Bad("an audit is under way already")
+        # Reading for questions, drawing and summaries can be dropped. Work on files must not stop halfway.
+        if (job := self.job()) and job["do"] not in ("questions", "draw", "close", "finish"):
+            raise Bad("Claude is working on something else now. Ask for the audit when it is your turn again")
+        under_way = bool(plan and plan["phase"] == "work")
+        if under_way and not drop:
+            raise Bad("a plan is under way. Say first that it can be put aside")
+        self.update(asked={"since": time.time(), "note": note, "drop": under_way}, finish=False)
+
     def record(self, body: dict, source: str) -> None:
+        self.take(body, source)
+        self.report()
+
+    def take(self, body: dict, source: str) -> None:
         note = str(body.get("note") or "").strip()[:4000]
         with self.locked():
             state = self.state()
@@ -413,8 +534,16 @@ class Guide:
                     raise Bad("say whether the map is right, and what is wrong if it is not")
                 write(self.file("mapanswer"), {"ok": body["ok"], "note": note, "source": source})
                 return self.update(waiting=False, message="Reading your answer")
-            if state["phase"] == "map":
-                raise Bad("the problems are not ready yet")
+            if body.get("audit"):
+                return self.ask_audit(body["audit"], body.get("drop") is True, note)
+            if state.get("asked"):
+                raise Bad("a new audit is about to start. Take that back first")
+            if state["phase"] in ("none", "map"):
+                raise Bad("there is no audit yet" if state["phase"] == "none" else "the problems are not ready yet")
+            if body.get("plan"):
+                return self.plan.record(body, note)
+            if (body.get("observe") or body.get("act") == "start") and state.get("mode") == "audit" and (self.plan.data or {"phase": "audit"})["phase"] == "audit":
+                raise Bad("the audit only reads. The implement skill builds tracing, datasets and evals")
             if body.get("feature"):
                 self.record_feature(body, note)
                 return self.update(finish=False)
@@ -429,17 +558,15 @@ class Guide:
             item = items[key]
             if body.get("seen", item["state"]) != item["state"]:
                 raise Bad("this problem has moved on; look at it again")
-            allowed = ACTIONS.get(item["state"], {})
+            finding = next(f for f in read(self.file("problems"))["findings"] if f["id"] == key)
+            allowed = ACTIONS.get(item["state"], {}) if finding.get("asked") else FOUND.get(item["state"], ACTIONS.get(item["state"], {}))
             if act not in allowed:
                 raise Bad(f"{act!r} is not possible now; choose from {', '.join(allowed) or 'nothing'}")
             if act in NEEDS_NOTE and not note:
                 raise Bad("this needs a note")
             if act == "fix":
-                finding = next(f for f in read(self.file("problems"))["findings"] if f["id"] == key)
-                if question := finding.get("choice"):
-                    if body.get("option") not in [o["label"] for o in question["options"]]:
-                        raise Bad("choose one of the options first")
-                    item["option"] = body["option"]
+                if key in ((planned := self.plan.data) or {}).get("scope", []) and planned["phase"] in ("asking", "planning", "approve"):
+                    raise Bad("this is in the plan that is being made; solve it there")
                 item["runs"] = []
             if act == "redo":  # results of the version that is being replaced
                 item["runs"] = [r for r in item.get("runs", []) if r["should_fail"]]
@@ -460,8 +587,8 @@ def make_handler(guide: Guide, key: str, seen: list):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; "
-                             "script-src 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src data:; frame-ancestors 'none'; "
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'self' 'unsafe-inline'; "
+                             "script-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src data:; frame-ancestors 'none'; "
                              "base-uri 'none'; form-action 'none'")
             self.end_headers()
             self.wfile.write(body)
@@ -474,8 +601,9 @@ def make_handler(guide: Guide, key: str, seen: list):
         def do_GET(self):
             if self.path == "/":
                 return self.reply(200, PAGE.read_bytes(), "text/html")
-            if self.path in FONTS:
-                return self.reply(200, FONTS[self.path].read_bytes(), "font/woff2")
+            if self.path in FILES:
+                file, kind = FILES[self.path]
+                return self.reply(200, file.read_bytes(), kind)
             if self.path != "/data":
                 return self.reply(404, b"{}")
             if not self.allowed():
@@ -520,11 +648,15 @@ def serve(guide: Guide) -> None:
     server.serve_forever()
 
 
-def open_page(guide: Guide, new: bool, browser: bool) -> int:
+def open_page(guide: Guide, new: bool, browser: bool, drop_plan: bool = False, evaluating: bool = False) -> int:
     if new or not guide.file("state").is_file():
-        (guide.audit).mkdir(exist_ok=True)
-        (guide.audit / ".gitignore").write_text("*\n")
-        guide.reset()
+        guide.prepare()
+        guide.reset(drop_plan, evaluating)
+    if evaluating:
+        with guide.locked():
+            if (guide.plan.data or {}).get("phase") in ("before", "audit"):  # still empty; the next audit or plan brings it back
+                guide.plan.path.unlink()
+            guide.update(mode="evaluate")
     address = guide.address()
     if not address:
         guide.file("server").unlink(missing_ok=True)
@@ -540,6 +672,54 @@ def open_page(guide: Guide, new: bool, browser: bool) -> int:
     if browser:
         webbrowser.open(address)
     print(f"The guide is open at {address}")
+    return 0
+
+
+def open_site(guide: Guide, browser: bool) -> bool:
+    """Open the site on the finished audit, or on the button that asks for one. Says whether there is an audit."""
+    if not guide.file("problems").is_file():
+        found, state = guide.audit / "findings.json", read(guide.file("state"), {})
+        # Findings from before the last start belong to an older audit, and the new one was never finished.
+        if not found.is_file() or (guide.audit / "ACTIVE").is_file() or state.get("phase") == "none" or found.stat().st_mtime < state.get("begun", 0):
+            with guide.locked():
+                guide.idle()
+                guide.plan.start()
+            open_page(guide, False, browser)
+            return False
+        if not state:
+            guide.reset()
+        guide.show_problems()
+    if not guide.file("observe").is_file() and (guide.audit / "observe.json").is_file():
+        guide.show_observe()
+    with guide.locked():
+        guide.plan.start()
+    open_page(guide, False, browser)
+    if not guide.file("observe").is_file():
+        print("Nobody checked yet what each AI call records. Do that first: step 1.5 of the audit skill.")
+    return True
+
+
+def open_audit(guide: Guide, browser: bool) -> int:
+    """The audit skill opens the site before anything else, and hears what is on it. Nothing is begun or replaced here."""
+    state, date = read(guide.file("state"), {}), lambda at: time.strftime("%Y-%m-%d at %H:%M", time.localtime(at))
+    one_feature = state.get("mode") == "evaluate"
+    if state.get("phase") == "map":
+        if not one_feature:
+            with guide.locked():
+                guide.plan.start()
+        open_page(guide, False, browser)
+        print(f"An audit is not finished here. It began on {date(state.get('begun', 0))}.")
+    elif one_feature and not read(guide.file("problems"), {}).get("findings"):
+        open_page(guide, False, browser)
+        print("There is no audit here yet, only the review of one AI feature. Begin the audit with --new.")
+    else:
+        there = open_site(guide, browser)
+        if guide.state().get("asked"):
+            print("The person asked for an audit on the page. Run 'next': it prints their note.")
+        elif there:
+            print(f"The site shows the audit of {date(guide.audited())}. The person can run it again with a button there.")
+        else:
+            print("There is no audit here yet. Begin it with --new.")
     return 0
 
 
@@ -564,14 +744,29 @@ def ask_map(guide: Guide, wait: float) -> int:
     return NO_ANSWER
 
 
-def next_job(guide: Guide, wait: float) -> int:
+def next_job(guide: Guide, wait: float, ahead: bool) -> int:
     if guide.state()["phase"] == "map":
         raise Bad("show the problems first")
-    end, beat = time.time() + wait, guide.dir / "listening"
+    end, beat, mine = time.time() + wait, guide.dir / "listening", secrets.token_hex(8)
+    beat.write_text(mine)
+
+    def replaced() -> bool:
+        with contextlib.suppress(OSError):
+            return beat.read_text() not in (mine, "")
+        return False
+
     try:
         while True:
-            if job := guide.job():
-                print(json.dumps(job, indent=1, ensure_ascii=False))
+            if replaced():  # after /clear, the conversation that started this command is gone, and a new one asks
+                print(json.dumps({"do": "nothing", "why": "a newer 'next' is waiting now, and it gets the job"}))
+                return 0
+            if job := guide.job(ahead):
+                if job["do"] == "audit":
+                    with guide.locked():
+                        if not (asked := guide.state().get("asked")):
+                            continue  # taken back in this moment
+                        guide.update(asked=asked | {"taken": True})
+                print(json.dumps(guide.plan.hand_out(job), indent=1, ensure_ascii=False))
                 return 0
             if time.time() >= end:
                 print("Nothing was asked yet. Run the same command again to keep waiting.")
@@ -579,7 +774,8 @@ def next_job(guide: Guide, wait: float) -> int:
             beat.touch()  # tells the page that Claude will see a click at once
             time.sleep(0.3)
     finally:
-        beat.unlink(missing_ok=True)
+        if not replaced():
+            beat.unlink(missing_ok=True)
 
 
 def show_script(guide: Guide, args) -> None:
@@ -624,36 +820,44 @@ def evaluate(guide: Guide, args) -> None:
                       "test examples that are near-copies of another": run["alike"], "scores": run.get("scores")}, indent=1))
 
 
+def run_command(repo: Path, command: list, label: str, should_fail: bool, wait: float) -> dict:
+    """Run a check and keep what really came out."""
+    started = time.time()
+    try:
+        # Python on Windows would otherwise print in another encoding than the one it is read in.
+        done = subprocess.run(command, cwd=repo, capture_output=True, text=True, errors="replace", timeout=wait, encoding="utf-8",
+                              env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+        code, output = done.returncode, done.stdout + done.stderr
+    except FileNotFoundError:
+        code, output = 127, f"{command[0]}: not found"
+    except subprocess.TimeoutExpired:
+        code, output = 124, f"stopped after {wait:.0f} seconds"
+    print(output[-6000:])
+    return {"label": label, "command": " ".join(command), "code": code, "should_fail": should_fail,
+            "output": output[-6000:], "seconds": round(time.time() - started, 1)}
+
+
 def run_check(guide: Guide, args) -> int:
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command or not args.finding or not args.label:
         raise Bad("run needs --finding, --label and a command after --")
     if guide.items().get(args.finding, {}).get("state") != "fixing":
         raise Bad(f"{args.finding} has no approved plan being worked on")
-    started = time.time()
-    try:
-        done = subprocess.run(command, cwd=guide.repo, capture_output=True, text=True, errors="replace", timeout=args.wait, encoding="utf-8")
-        code, output = done.returncode, done.stdout + done.stderr
-    except FileNotFoundError:
-        code, output = 127, f"{command[0]}: not found"
-    except subprocess.TimeoutExpired:
-        code, output = 124, f"stopped after {args.wait:.0f} seconds"
-    print(output[-6000:])
-    runs = guide.items().get(args.finding, {}).get("runs", [])
-    runs.append({"label": args.label, "command": " ".join(command), "code": code,
-                 "should_fail": args.should_fail,
-                 "output": output[-6000:], "seconds": round(time.time() - started, 1)})
-    guide.move(args.finding, ("fixing",), runs=runs)
-    return code
+    run = run_command(guide.repo, command, args.label, args.should_fail, args.wait)
+    guide.move(args.finding, ("fixing",), runs=guide.items().get(args.finding, {}).get("runs", []) + [run])
+    return run["code"]
 
 
 def main() -> int:
+    utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["open", "say", "ask", "problems", "next", "plan", "run", "change",
                                            "undone", "stuck", "done", "examples", "observe", "script", "suggested", "evaluate", "answer", "close", "serve"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--new", action="store_true")
+    parser.add_argument("--evaluate", action="store_true")
+    parser.add_argument("--drop-plan", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--finding")
     parser.add_argument("--commit")
@@ -673,8 +877,10 @@ def main() -> int:
     try:
         if not guide.repo.is_dir():
             raise Bad(f"{guide.repo} is not a folder")
+        if args.action == "open" and not args.new and not args.evaluate:
+            return open_audit(guide, not args.no_browser)
         if args.action == "open":
-            return open_page(guide, args.new, not args.no_browser)
+            return open_page(guide, args.new, not args.no_browser, args.drop_plan, args.evaluate)
         if args.action == "serve":
             serve(guide)
         elif args.action == "ask":
@@ -682,7 +888,7 @@ def main() -> int:
                 raise Bad("only the map is asked this way: guide.py ask <repo> map")
             return ask_map(guide, args.wait)
         elif args.action == "next":
-            return next_job(guide, args.wait)
+            return next_job(guide, args.wait, ahead=False)  # an audit is only an audit, until the person starts a plan
         elif args.action == "run":
             return run_check(guide, args)
         elif args.action == "close":
@@ -720,10 +926,10 @@ def main() -> int:
             before = guide.items().get(args.finding, {}).get("state")
             guide.move(args.finding, tuple(JOBS), state="stuck", question=args.text, **{"from": before})
         else:
-            if args.action == "done":  # report.md still says what was true before the fixes
-                subprocess.run([sys.executable, HERE / "build_report.py", guide.audit], check=True, stdout=subprocess.DEVNULL)
             with guide.locked():
                 guide.update(message=args.text, **({"phase": "done", "finish": False} if args.action == "done" else {}))
+        if args.action != "say":
+            guide.report()
         if args.action in ("observe", "script", "problems", "plan", "change", "stuck"):
             print("Shown to the person.")
         return 0

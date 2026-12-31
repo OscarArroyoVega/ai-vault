@@ -3,16 +3,19 @@
 
 Usage:
     python build_report.py <report-data.json> --out <report.html>
-                           [--repo <repo-root>] [--strict]
+                           [--repo <repo-root>] [--scan <scan.json>] [--strict]
 
 What it checks (errors stop the build; warnings are printed):
   * required fields, unique ids, allowed node types / edge styles
   * every diagram edge points at nodes that exist
   * diagram nodes and components line up (a box you can click has details)
   * every component and issue cites evidence
-  * with --repo: every cited file exists and cited line numbers are in range.
-    This is the guard against invented components, so pass --repo whenever
-    the repository is on disk.
+  * guarantees and high-severity issues quote the code and say how they were challenged
+  * with --repo: every cited file exists, cited line numbers are in range, and
+    every quote is really at the lines cited. This is the guard against invented
+    components and claims, so pass --repo whenever the repository is on disk.
+  * with --scan: every candidate call the scanner found is explained in `call_sites`
+  * a box marked "changed" in a proposal does not keep its old description
   * nothing that looks like a secret value ends up in the report
 
 --strict turns warnings into errors.
@@ -37,6 +40,10 @@ CONFIDENCE = {"verified", "inferred", "unknown"}
 STATUS = {"added", "removed", "changed", "unchanged"}
 DIRECTIONS = {"better", "worse", "neutral", "unknown"}
 SEVERITY = {"high", "medium", "low"}
+GUARANTEE = {"holds", "conditional", "broken"}
+NO_TEST = "none found"
+QUOTE_SLACK = 3     # lines around the cited ones in which a quote may sit
+QUOTE_CHARS = (6, 160)
 
 # Length limits. The report is read by busy people: the diagrams carry the structure and the
 # text explains only what a diagram cannot. Going over a limit fails the build.
@@ -45,19 +52,24 @@ WORDS = {
     "system.one_liner": 15, "system.purpose": 60,
     "io.description": 12, "note.summary": 15, "note.body": 70,
     "component.summary": 15, "component.details": 70,
-    "issue.title": 8, "issue.detail": 40, "minor": 20, "strength": 15,
+    "issue.title": 8, "issue.detail": 40, "minor": 20, "challenge": 30,
+    "guarantee.claim": 20, "guarantee.enforced_by": 20, "guarantee.breaks_when": 30, "call.skip": 12,
     "proposal.title": 10, "proposal.summary": 40, "pro_con": 15, "validate": 30,
     "cross.title": 10, "cross.detail": 50, "open_question": 25, "limitation": 25,
     "wrap.found": 60, "wrap.top": 70, "wrap.label": 4, "wrap.also": 25, "wrap.not_verified": 10,
 }
 COUNTS = {
-    "io": 4, "notes": 4, "issues": 3, "minor": 5, "strengths": 3, "pros": 3, "cons": 3,
+    "io": 4, "notes": 4, "issues": 3, "minor": 5, "guarantees": 3, "pros": 3, "cons": 3,
     "cross_cutting": 4, "open_questions": 5, "limitations": 4,
     "wrap.top": 3, "wrap.also": 4, "wrap.not_verified": 8,
 }
 NOT_SHOWN = {  # older fields the short report no longer renders
-    "system": ("connections", "flow"), "proposal": ("changes", "impact"),
+    "system": ("connections", "flow"), "proposal": ("changes", "impact"), "evaluation": ("strengths",),
 }
+
+
+def squash(text) -> str:
+    return " ".join(str(text or "").split())
 
 
 def n_words(text) -> int:
@@ -82,7 +94,7 @@ class Checker:
         self.repo = os.path.abspath(repo) if repo else None
         self.errors: list[str] = []
         self.warnings: list[str] = []
-        self._line_counts: dict[str, int | None] = {}
+        self._files: dict[str, list[str] | None] = {}
 
     def err(self, msg: str) -> None:
         self.errors.append(msg)
@@ -91,23 +103,53 @@ class Checker:
         self.warnings.append(msg)
 
     # -- evidence ---------------------------------------------------------
-    def _lines_in(self, rel: str) -> int | None:
-        if rel not in self._line_counts:
+    def _read(self, rel: str) -> list[str] | None:
+        if rel not in self._files:
             path = os.path.normpath(os.path.join(self.repo, rel))
             if not path.startswith(self.repo + os.sep) or not os.path.isfile(path):
-                self._line_counts[rel] = None
+                self._files[rel] = None
             else:
                 with open(path, "rb") as fh:
-                    self._line_counts[rel] = len(fh.read().splitlines())
-        return self._line_counts[rel]
+                    self._files[rel] = [ln.decode("utf-8", "replace") for ln in fh.read().splitlines()]
+        return self._files[rel]
 
-    def evidence(self, items, where: str, required: bool = False) -> None:
+    def _lines_in(self, rel: str) -> int | None:
+        lines = self._read(rel)
+        return None if lines is None else len(lines)
+
+    def quote(self, ev: dict, nums: list[int], where: str) -> None:
+        """The quoted code must be at the cited lines; spacing and line breaks do not matter."""
+        quote = squash(ev["quote"])
+        low, high = QUOTE_CHARS
+        if not low <= len(quote) <= high:
+            self.err(f"{where}: the quote for {ev['file']} has {len(quote)} characters; use {low} to {high}, copied from the code")
+            return
+        if not nums:
+            self.err(f"{where}: a quote needs 'lines' ({ev['file']})")
+            return
+        if not self.repo:
+            return
+        lines = self._read(ev["file"]) or []
+        if ev["file"].endswith(".ipynb"):  # cells are stored as JSON strings, so look in the whole notebook
+            try:
+                cells = json.loads("\n".join(lines)).get("cells", [])
+                near = " ".join("".join(c.get("source", [])) for c in cells)
+            except (ValueError, AttributeError):
+                near = " ".join(lines)
+        else:
+            near = " ".join(lines[max(0, min(nums) - 1 - QUOTE_SLACK): max(nums) + QUOTE_SLACK])
+        if quote not in squash(near):
+            self.err(f"{where}: quote not found at {ev['file']}:{ev['lines']}: {quote[:80]!r}. Copy it from the code, or correct the claim")
+
+    def evidence(self, items, where: str, required: bool = False, quoted: bool = False) -> None:
         if items is None:
             items = []
         if not isinstance(items, list):
             items = [items]
         if required and not items:
             self.warn(f"{where}: no evidence cited (add file and lines, or lower its confidence)")
+        if quoted and not any(isinstance(ev, dict) and str(ev.get("quote") or "").strip() for ev in items):
+            self.err(f"{where}: needs evidence with a 'quote' copied from the code (leave out any secret value)")
         for ev in items:
             if isinstance(ev, str):
                 m = re.match(r"^(.*?)(?::(\d+(?:-\d+)?))?$", ev)
@@ -115,20 +157,22 @@ class Checker:
             if not isinstance(ev, dict) or not ev.get("file"):
                 self.err(f"{where}: evidence entry needs a 'file' ({ev!r})")
                 continue
-            if not self.repo:
-                continue
-            total = self._lines_in(ev["file"])
-            if total is None:
-                self.err(f"{where}: cited file does not exist in the repo: {ev['file']}")
-                continue
             lines = ev.get("lines")
-            if lines in (None, ""):
-                continue
-            nums = [int(x) for x in re.findall(r"\d+", str(lines))]
-            if not nums:
-                self.err(f"{where}: cannot read line reference {lines!r} for {ev['file']}")
-            elif max(nums) > total or min(nums) < 1:
-                self.err(f"{where}: {ev['file']}:{lines} is out of range (file has {total} lines)")
+            nums = [int(x) for x in re.findall(r"\d+", str(lines or ""))]
+            if self.repo:
+                total = self._lines_in(ev["file"])
+                if total is None:
+                    self.err(f"{where}: cited file does not exist in the repo: {ev['file']}")
+                    continue
+                if lines not in (None, ""):
+                    if not nums:
+                        self.err(f"{where}: cannot read line reference {lines!r} for {ev['file']}")
+                        continue
+                    if max(nums) > total or min(nums) < 1:
+                        self.err(f"{where}: {ev['file']}:{lines} is out of range (file has {total} lines)")
+                        continue
+            if ev.get("quote"):
+                self.quote(ev, nums, where)
 
     # -- diagrams ---------------------------------------------------------
     def loop(self, n: dict, where: str, required: bool) -> None:
@@ -206,6 +250,70 @@ class Checker:
             self.warn(f"{where}: proposed diagram marks nothing as added/removed/changed, so the difference is invisible")
         return ids
 
+    def stale_text(self, current, proposed, where: str) -> None:
+        """A changed box that keeps its old description may still describe what the proposal removes."""
+        before = {n.get("id"): n for n in (current or {}).get("nodes", [])}
+        for n in (proposed or {}).get("nodes", []):
+            old = before.get(n.get("id"), {}).get("summary")
+            if n.get("status") == "changed" and old and squash(n.get("summary")) == squash(old):
+                self.warn(f"{where}: node '{n.get('id')}' is marked changed but keeps its old summary {old!r}; "
+                          "check that it still describes the proposed design")
+
+    # -- claims -------------------------------------------------------------
+    def guarantee(self, g, where: str) -> None:
+        if not isinstance(g, dict) or not g.get("claim"):
+            self.err(f"{where}: a guarantee needs a 'claim': what must always or never happen")
+            return
+        w = f"{where} guarantee '{g['claim']}'"
+        if g.get("status") not in GUARANTEE:
+            self.err(f"{w}: status must be one of {sorted(GUARANTEE)}")
+        for field, hint in (("enforced_by", "the code that makes it true, or 'nothing'"),
+                            ("breaks_when", "the case that breaks it, or what you tried and found nothing")):
+            if not g.get(field):
+                self.err(f"{w}: needs '{field}': {hint}")
+            self.words(g.get(field), f"guarantee.{field}", f"{w} {field}")
+        self.words(g["claim"], "guarantee.claim", f"{w} claim")
+        self.evidence(g.get("evidence"), w, quoted=True)
+        test = g.get("test")
+        if not test or (isinstance(test, str) and test != NO_TEST):
+            self.err(f"{w}: 'test' must cite the test that checks this claim ({{\"file\", \"lines\"}}), or be \"{NO_TEST}\"")
+        elif test != NO_TEST:
+            self.evidence(test, f"{w} test")
+
+    def call_sites(self, data: dict, sys_ids: set, scan: dict | None) -> None:
+        """Every candidate call is either tied to a system or skipped with a reason."""
+        sites = data.get("call_sites")
+        if sites is None:
+            if scan is None and data.get("systems"):
+                self.warn("no 'call_sites': the report cannot show a checked count of model calls")
+            sites = []
+        if not isinstance(sites, list):
+            self.err("'call_sites' must be a list")
+            return
+        explained = set()
+        for c in sites:
+            if not isinstance(c, dict) or not c.get("file") or not isinstance(c.get("line"), int):
+                self.err(f"call_sites: each entry needs 'file' and a 'line' number ({c!r})")
+                continue
+            w = f"call_sites {c['file']}:{c['line']}"
+            if (c["file"], c["line"]) in explained:
+                self.err(f"{w}: listed twice, so it would be counted twice")
+            explained.add((c["file"], c["line"]))
+            if bool(c.get("system")) == bool(c.get("skip")):
+                self.err(f"{w}: give either 'system' (a real call) or 'skip' (the reason it is not counted)")
+            refs = c.get("system") or []
+            for ref in refs if isinstance(refs, list) else [refs]:
+                if ref not in sys_ids:
+                    self.err(f"{w}: unknown system '{ref}'")
+            self.words(c.get("skip"), "call.skip", f"{w} skip")
+            self.evidence({"file": c["file"], "lines": c["line"]}, w)
+        if scan is not None:
+            found = {(c["file"], c["line"]): c.get("label", "") for c in scan.get("call_sites", [])}
+            for (file, line), label in sorted(found.items()):
+                if (file, line) not in explained:
+                    self.err(f"call_sites: the scanner found {file}:{line} [{label}] and the report does not explain it; "
+                             "add it with its 'system', or with 'skip' and a reason")
+
     # -- whole document -----------------------------------------------------
     def words(self, text, key: str, where: str) -> None:
         n, limit = n_words(text), WORDS[key]
@@ -244,10 +352,13 @@ class Checker:
             for i in self.count(ev.get("issues"), "issues", f"{w} issues", "; keep the 3 most severe and move the rest to evaluation.minor as one line each"):
                 self.words(i.get("title"), "issue.title", f"{w} issue '{i.get('title')}' title")
                 self.words(i.get("detail"), "issue.detail", f"{w} issue '{i.get('title')}' detail")
+                self.words(i.get("challenge"), "challenge", f"{w} issue '{i.get('title')}' challenge")
             for m in self.count(ev.get("minor"), "minor", f"{w} minor issues", "; drop the least important"):
                 self.words(m, "minor", f"{w} minor issue")
-            for t in self.count(ev.get("strengths"), "strengths", f"{w} strengths"):
-                self.words(t, "strength", f"{w} strength")
+            self.count(ev.get("guarantees"), "guarantees", f"{w} guarantees", "; keep the ones whose failure costs most")
+            for field in NOT_SHOWN["evaluation"]:
+                if ev.get(field):
+                    self.warn(f"{w}: '{field}' is no longer shown; state what must hold as 'guarantees', with evidence")
             p = s.get("proposal") or {}
             self.words(p.get("title"), "proposal.title", f"{w} proposal title")
             self.words(p.get("summary"), "proposal.summary", f"{w} proposal summary")
@@ -279,7 +390,7 @@ class Checker:
             for t in self.count(wu.get("not_verified"), "wrap.not_verified", "wrap_up.not_verified", "; group related items"):
                 self.words(t, "wrap.not_verified", "wrap_up.not_verified item (a short phrase)")
 
-    def check(self, data: dict) -> None:
+    def check(self, data: dict, scan: dict | None = None) -> None:
         if not isinstance(data, dict):
             self.err("top level must be a JSON object")
             return
@@ -301,6 +412,7 @@ class Checker:
             if sid in sys_ids:
                 self.err(f"duplicate system id '{sid}'")
             sys_ids.add(sid)
+        self.call_sites(data, sys_ids, scan)
 
         g = data.get("global")
         if systems or g:
@@ -387,7 +499,15 @@ class Checker:
                 iw = f"{w} issue '{i.get('title')}'"
                 if i.get("severity") not in SEVERITY:
                     self.err(f"{iw}: severity must be one of {sorted(SEVERITY)}")
-                self.evidence(i.get("evidence"), iw, required=True)
+                high = i.get("severity") == "high"
+                self.evidence(i.get("evidence"), iw, required=True, quoted=high)
+                if high and not i.get("challenge"):
+                    self.err(f"{iw}: high severity needs 'challenge': what you checked to prove it wrong, and what you found")
+            guarantees = ev.get("guarantees") or []
+            if not guarantees:
+                self.warn(f"{w}: no guarantees listed; say what this system must always or never do, and whether it does")
+            for g_ in guarantees if isinstance(guarantees, list) else [guarantees]:
+                self.guarantee(g_, w)
 
             p = s.get("proposal")
             if not isinstance(p, dict):
@@ -401,6 +521,7 @@ class Checker:
                 if not p.get("pros") or not p.get("cons"):
                     self.err(f"{w} proposal: both 'pros' and 'cons' are required; every change has a cost")
                 self.diagram(p.get("diagram"), f"{w} proposed diagram", proposal=True)
+                self.stale_text(s.get("diagram"), p.get("diagram"), f"{w} proposed diagram")
                 if not p.get("priority") or not p.get("effort"):
                     self.warn(f"{w} proposal: set 'priority' and 'effort'")
             elif p.get("diagram"):
@@ -456,6 +577,7 @@ def main() -> int:
     ap.add_argument("data", help="report-data.json")
     ap.add_argument("--out", required=True, help="path of the HTML file to write")
     ap.add_argument("--repo", help="repository root, to verify cited files and line numbers")
+    ap.add_argument("--scan", help="scan.json from find_llm_calls.py, to check that every candidate call is explained")
     ap.add_argument("--template", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "report_template.html"))
     ap.add_argument("--strict", action="store_true", help="treat warnings as errors")
     args = ap.parse_args()
@@ -467,14 +589,28 @@ def main() -> int:
         print(f"error: {args.data} is not valid JSON: {exc}", file=sys.stderr)
         return 2
 
+    scan = None
+    if args.scan:
+        try:
+            with open(args.scan, "r", encoding="utf-8") as fh:
+                scan = json.load(fh)
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot read {args.scan}: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(scan, dict) or "call_sites" not in scan:
+            print(f"error: {args.scan} has no 'call_sites'; run this version of find_llm_calls.py again", file=sys.stderr)
+            return 2
+
     ck = Checker(args.repo)
-    ck.check(data)
+    ck.check(data, scan)
     for wmsg in ck.warnings:
         print(f"warning: {wmsg}")
     for emsg in ck.errors:
         print(f"ERROR: {emsg}")
     if not args.repo:
-        print("note: --repo not given, so cited files and line numbers were not verified")
+        print("note: --repo not given, so cited files, line numbers and quotes were not verified")
+    if scan is None and data.get("systems"):
+        print("note: --scan not given, so the scanner's candidates were not compared with call_sites")
     if ck.errors or (args.strict and ck.warnings):
         print(f"\nNot built: {len(ck.errors)} error(s), {len(ck.warnings)} warning(s). Fix the data and run again.")
         return 1

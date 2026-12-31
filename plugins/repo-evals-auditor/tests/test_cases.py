@@ -8,7 +8,8 @@ import pytest
 from test_guide import guide, job, page, plan, problems, repo  # noqa: F401  (fixtures)
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parents[1] / "scripts"))
-from cases import Bad, Feature, interval, mask  # noqa: E402
+import store  # noqa: E402
+from cases import Bad, Feature, interval, lines, mask, rewrite  # noqa: E402
 
 GUARD = __import__("pathlib").Path(__file__).parents[1] / "scripts/guard.py"
 FIELDS = ("input", "output", "model", "version", "cost", "time", "error", "request_id")
@@ -121,6 +122,7 @@ def test_from_observing_to_a_scored_eval(repo, problems):  # noqa: F811
     page = problems  # noqa: F811
     assert "quote not found" in observed(repo, model={"state": "recorded", "file": "pay.py", "line": 2, "quote": "log(model)"}).stderr
     assert observed(repo).returncode == 0
+    guide("open", repo, "--evaluate", "--no-browser")
     page.answer(observe="pay-chat")
     assert job(repo) == {"do": "plan", "finding": "record-pay-chat", "note": ""}
     plan(repo, "record-pay-chat")
@@ -171,7 +173,9 @@ def test_from_observing_to_a_scored_eval(repo, problems):  # noqa: F811
     assert after["examples"]["test"] == view["examples"]["test"] - 1  # it cannot measure its own fix
     assert guide("evaluate", repo, *command[:-2], sys.executable, "-c", "raise SystemExit('no key')").stderr.count("no key") == 1
     assert guide("done", repo, "bye").returncode == 0
-    assert "Pay chat fails" in (repo / ".repo-audit/report.md").read_text()
+    better = (repo / ".repo-audit/improve.md").read_text()
+    assert "Pay chat fails" in better and "Found by the eval" in better  # nobody fixes the app here
+    assert f"- Pay chat: {run['scores']['normal']['passed']} of {run['scores']['normal']['total']} in normal use" in better
 
 
 def test_recorded_answers_stay_out_of_the_conversation(feature):
@@ -185,3 +189,81 @@ def test_recorded_answers_stay_out_of_the_conversation(feature):
     assert not denied("Read", file_path=".repo-audit/export/pay-chat.py") and not denied("Bash", command="ls")
     feature.update(suggest=1)
     assert not denied("Read", file_path=cases) and denied("Bash", command="cat .repo-audit/export/pay-chat.jsonl")
+
+
+def example(name, split="test", verdict="pass", **more):
+    return {"id": name, "input": f"question {name} about {name}", "output": "a", "context": "", "expected": "right", "verdict": verdict, "why": "", "split": split,
+            "side": split, "group": name, "pool": "normal", "source": "production", "version": "", "approved": "2026-12-01"} | more
+
+
+def approve(feature, *examples):
+    feature.file("examples.jsonl").write_text("".join(json.dumps(e) + "\n" for e in examples), encoding="utf-8")
+
+
+def test_a_dataset_is_checked_for_what_spoils_a_score(feature):
+    many = [example(f"case{i}", verdict="fail" if i < 6 else "pass") for i in range(24)]
+    approve(feature, *many, example("t", "tuning"))
+    assert feature.validate() == []
+    approve(feature, *many, example("t", "tuning", input=many[3]["input"].upper() + "!"), example("copy", input=many[5]["input"] + " now"),
+            example("mail", expected="write to ana@shop.example"), example("empty", expected=" "), example("made", source="made"))
+    found = {r["text"].split(":")[0]: (r["level"], r["cases"]) for r in feature.validate()}
+    assert found["Test examples whose question is also, or almost, a tuning example"] == ("error", ["case3"])
+    assert found["Test examples that are nearly copies of another one, and so count double"] == ("warning", ["case5", "copy"])
+    assert found["Examples with something that looks like an email, a long number or a secret"] == ("error", ["mail"])
+    assert found["Examples without a question, or without what a good answer does"] == ("error", ["empty"])
+    assert found["Invented questions"][0] == "warning" and len(found) == 5
+    approve(feature, example("only"))
+    assert [r["text"].split(":")[0] for r in feature.validate()] == ["Test examples", "Test examples that show a bad answer"]
+
+
+def test_an_approved_example_can_be_corrected_or_taken_out(feature):
+    approve(feature, example("one"), example("two", "tuning"))
+    text = {"input": "q", "output": "o", "expected": "better", "clean": True}
+    with pytest.raises(Bad, match="personal data"):
+        feature.change("one", text | {"clean": False}, "")
+    with pytest.raises(Bad, match="needs the input"):
+        feature.change("one", text | {"expected": ""}, "")
+    feature.change("one", text | {"split": "tuning", "verdict": "fail"}, "")
+    assert (feature.examples()[0]["expected"], feature.examples()[0]["split"], feature.examples()[0]["verdict"]) == ("better", "test", "pass")
+    with pytest.raises(Bad, match="say why"):
+        feature.change("two", None, "")
+    feature.change("two", None, "a copy")
+    assert [e["id"] for e in feature.examples()] == ["one"] and feature.view()["removed"] == 1
+
+
+@pytest.mark.parametrize("tool, asked", [("PowerShell", {"command": "Get-Content .repo-audit\\cases\\pay-chat\\cases.jsonl"}), ("Bash", {"command": "cat .repo-audit/export/pay-chat.jsonl"})])
+def test_recorded_answers_stay_out_of_every_shell(feature, tool, asked):
+    event = {"tool_name": tool, "tool_input": asked, "cwd": str(feature.repo)}
+    done = subprocess.run([sys.executable, GUARD], input=json.dumps(event), capture_output=True, text=True)
+    assert '"deny"' in done.stdout
+    hooks = json.loads((GUARD.parents[1] / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
+    assert tool in hooks[0]["matcher"].split("|")
+
+
+def test_quotes_in_any_language_are_found(repo):  # noqa: F811
+    (repo / "precio.py").write_text('PRECIO = "5 € por día"\n', encoding="utf-8")
+    path = repo / ".repo-audit/findings.json"
+    data = json.loads(path.read_text())
+    data["findings"][0] |= {"title": "El precio → fijo", "evidence": [{"file": "precio.py", "line": 1, "quote": 'PRECIO = "5 € por día"'}]}
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    checked = subprocess.run([sys.executable, GUARD.with_name("check_findings.py"), path, "--repo", repo], capture_output=True, text=True, encoding="utf-8")
+    assert checked.returncode == 0, checked.stdout
+    subprocess.run([sys.executable, GUARD.with_name("build_report.py"), path.parent], check=True, capture_output=True)
+    assert "El precio → fijo" in (path.parent / "report.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="other systems let a file be replaced while it is read")
+def test_a_file_that_is_being_read_can_still_be_replaced(tmp_path):
+    import threading
+    path = tmp_path / "state.json"
+    store.write(path, {"n": 1})
+    reader = path.open()
+    threading.Timer(0.3, reader.close).start()
+    store.write(path, {"n": 2})
+    assert store.read(path) == {"n": 2} and [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_rare_line_characters_in_an_answer_do_not_cut_its_row(tmp_path):
+    rows = [{"id": "a", "output": "one\u2028two\x85three"}, {"id": "b", "output": "x"}]
+    rewrite(tmp_path / "rows.jsonl", rows)
+    assert lines(tmp_path / "rows.jsonl") == rows

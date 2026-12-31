@@ -49,6 +49,7 @@ def test_true_finding_passes(repo):
     ({"evidence": []}, "at least one evidence"),
     ({"absent": [{"what": "x", "pattern": "app.other", "paths": "^tests/"}]}, "claimed absent, but"),
     ({"severity": "urgent"}, "severity must be"),
+    ({"area": "bugs"}, "area must be one of"),
     ({"why": "uses sk-abcdefghijklmnopqrstuvwx"}, "looks like a secret"),
 ])
 def test_unsupported_finding_fails(repo, changes, message):
@@ -113,4 +114,4 @@ def test_report_handles_no_findings(tmp_path):
     (tmp_path / "map.json").write_text(json.dumps({"summary": "s", "systems": [system]}))
     (tmp_path / "findings.json").write_text('{"findings": []}')
     assert run("build_report.py", tmp_path).returncode == 0
-    assert "No high or medium findings" in (tmp_path / "report.md").read_text()
+    assert "No high or medium gaps" in (tmp_path / "report.md").read_text() and "Nothing was found" in (tmp_path / "improve.md").read_text()

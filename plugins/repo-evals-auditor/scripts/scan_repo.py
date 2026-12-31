@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-from find_llm_calls import CODE_EXT, MANIFESTS, PATTERNS, PRIMARY, walk
+from find_llm_calls import CODE_EXT, MANIFESTS, PATTERNS, PRIMARY, code_only, walk
 
 TEST_FILE = re.compile(r"(^|/)(test_[^/]+|[^/]+_test|[^/]+[.-](test|spec)|conftest|[^/]+Tests?)\.\w+$")
 TEST_DIR = re.compile(r"(^|/)(tests?|__tests__|specs?|e2e)/")
@@ -91,11 +91,13 @@ def main() -> int:
             stem = f"{Path(rel).parent.name}/{stem}" if stem != "__init__" else Path(rel).parent.name
         mentioned = re.compile(rf"(?<![\w-]){re.escape(stem)}(?![\w-])")
         hits = {}
-        for number, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        code = code_only(lines, CODE_EXT[Path(rel).suffix.lower()])  # a call named in a comment is not a call
+        for number, line in enumerate(lines, 1):
             if len(line) > 2000:  # minified or data
                 continue
             for category, label, rx in PATTERNS:
-                if category in (*PRIMARY, "tool_definition") and rx.search(line):
+                if category in (*PRIMARY, "tool_definition") and rx.search(code[number - 1] if category in PRIMARY else line):
                     hits.setdefault(category, []).append({"line": number, "label": label})
             for category, rx in SIGNALS.items():
                 if rx.search(line):

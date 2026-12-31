@@ -2,6 +2,6 @@
   "name": "repo-evals",
   "owner": { "name": "Oscar" },
   "plugins": [
-    { "name": "repo-evals-auditor", "source": "./", "description": "Guided audit of tests, evals, datasets and feedback loops, with fixes you approve." }
+    { "name": "repo-evals-auditor", "source": "./", "description": "Guided audit of tests, evals, datasets and feedback loops, then a guided plan that builds what is missing, step by step, and a report of what to improve." }
   ]
 }

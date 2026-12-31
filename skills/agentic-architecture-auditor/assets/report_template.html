@@ -93,6 +93,7 @@ details.x>.body{padding:4px 14px 14px 44px}
 details.x.flash{box-shadow:0 0 0 2px var(--accent)}
 .ev{font-size:13px;color:var(--muted);margin:6px 0 0;padding:0;list-style:none}
 .ev li{margin:2px 0}
+.ev .quote{margin:2px 0 4px 12px;overflow-wrap:anywhere}
 .flow{counter-reset:s;list-style:none;padding:0}
 .flow li{counter-increment:s;position:relative;padding:4px 0 4px 34px}
 .flow li::before{content:counter(s);position:absolute;left:0;top:4px;width:22px;height:22px;border-radius:50%;background:var(--soft);border:1px solid var(--line);font-size:12px;display:flex;align-items:center;justify-content:center}
@@ -236,6 +237,7 @@ var EDGE_STYLES = {
   conditional:'Conditional branch', data:'Data read / write'
 };
 var KINDS = {single_call:'Single LLM call', workflow:'Workflow (code-driven)', agent:'Agent (model-driven loop)', multi_agent:'Multi-agent system'};
+var GUARANTEES = {holds:['Holds','good'], conditional:['Holds with conditions','warn'], broken:['Broken','bad']};
 var VERDICTS = {keep:['Keep as is','good'], simplify:['Simplify','accent'], restructure:['Restructure','warn'], extend:['Extend','accent']};
 
 /* ---------- tiny DOM helpers (text only, never innerHTML) ---------- */
@@ -277,10 +279,12 @@ function rich(text){ // paragraphs and "- " bullet blocks
 }
 function bullets(items){ items = list(items); return items.length ? el('ul', null, items.map(function(t){ return el('li', null, inline(typeof t === 'string' ? t : (t.text || t.title || JSON.stringify(t)))); })) : null; }
 function evRef(e){ if (typeof e === 'string') return e; return e.file + (e.lines != null && e.lines !== '' ? ':' + e.lines : ''); }
+function evRefs(items){ return list(items).map(function(e, i){ return [i ? ', ' : ' ', el('code', {text:evRef(e)})]; }); }
 function evidence(items){
   items = list(items); if (!items.length) return null;
   return el('ul', {class:'ev'}, items.map(function(e){
-    return el('li', null, el('code', {text: evRef(e)}), (e && e.symbol) ? [' ', el('code', {text: e.symbol})] : null, (e && e.note) ? [' — ', inline(e.note)] : null);
+    return el('li', null, el('code', {text: evRef(e)}), (e && e.symbol) ? [' ', el('code', {text: e.symbol})] : null, (e && e.note) ? [' — ', inline(e.note)] : null,
+      (e && e.quote) ? el('div', {class:'quote'}, el('code', {text: e.quote})) : null);
   }));
 }
 function chip(text, cls){ return el('span', {class:'chip' + (cls ? ' ' + cls : ''), text: text}); }
@@ -314,11 +318,12 @@ function wrap(text, max, maxLines){
   return lines.length ? lines : [''];
 }
 function clipPath(s, max){ s = String(s); return s.length <= max ? s : '…' + s.slice(s.length - max + 1); }
+function subLines(s){ s = String(s).trim(); return /\s/.test(s) ? wrap(s, 27, 2) : [clipPath(s, 27)]; }
 function measure(n){
   n._lines = wrap(n.label || n.id, 21, 3);
-  n._sub = n.sublabel ? clipPath(n.sublabel, 27) : null;
+  n._subs = n.sublabel ? subLines(n.sublabel) : [];
   var shape = (TYPES[n.type] || TYPES.code).shape;
-  return 10 + 10 + 5 + n._lines.length * 15 + (n._sub ? 14 : 0) + 8 + (shape === 'cyl' ? 9 : 0);
+  return 10 + 10 + 5 + n._lines.length * 15 + (n._subs.length ? 1 + n._subs.length * 13 : 0) + 8 + (shape === 'cyl' ? 9 : 0);
 }
 function loopSpec(ref, selfEdge){
   var L = ref.loop;
@@ -418,7 +423,8 @@ function layoutGraph(nodesIn, edgesIn){
   var y = PAD, hasLabels = edgesIn.some(function(e){ return e.label; });
   layers.forEach(function(L){
     var h = Math.max.apply(null, L.map(function(n){ return n.h; }).concat([0]));
-    L.forEach(function(n){ n.y = y + h / 2; n.top = y; n.bot = y + h; });
+    // top and bot are the row's edges; boxTop and boxBot are the box's own, which a short box does not fill
+    L.forEach(function(n){ n.y = y + h / 2; n.top = y; n.bot = y + h; n.boxTop = n.y - n.h / 2; n.boxBot = n.y + n.h / 2; });
     y += h + (hasLabels ? GAP_Y : GAP_Y - 14);
   });
   var width = Math.max.apply(null, all.map(function(n){ return n.x + n.w / 2 + (n.ex || 0); })) + PAD;
@@ -486,7 +492,7 @@ function renderDiagram(diagram, opts){
     var X = left ? XL : XR, sx = left ? sxL : sxR, tx = left ? txL : txR, s = left ? 1 : -1;
     lanes.push({x:X, y0:ty, y1:sy});
     var d = 'M' + sx + ',' + S.y + ' V' + (sy - rr) + ' Q' + sx + ',' + sy + ' ' + (sx - s * rr) + ',' + sy + ' H' + (X + s * rr) + ' Q' + X + ',' + sy + ' ' + X + ',' + (sy - rr) +
-            ' V' + (ty + rr) + ' Q' + X + ',' + ty + ' ' + (X + s * rr) + ',' + ty + ' H' + (tx - s * rr) + ' Q' + tx + ',' + ty + ' ' + tx + ',' + (ty + rr) + ' V' + T.top;
+            ' V' + (ty + rr) + ' Q' + X + ',' + ty + ' ' + (X + s * rr) + ',' + ty + ' H' + (tx - s * rr) + ' Q' + tx + ',' + ty + ' ' + tx + ',' + (ty + rr) + ' V' + T.boxTop;
     gE.appendChild(sv('path', {d:d, class:'edge s-' + style + (isLoop ? ' s-loop' : '') + (status ? ' st-' + status : ''), 'marker-end':marker(isLoop ? 'loop' : style, status)}));
     var hw = 0;
     if (e.ref.label) {
@@ -509,7 +515,9 @@ function renderDiagram(diagram, opts){
   G.edges.forEach(function(e){
     if (e.back) return;
     var ch = e.chain, pts = [{x:e.x0, y:ch[0].bot}], segs = [], d, i, style = e.ref.style || 'sync', status = e.ref.status;
-    d = 'M' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
+    var first = ch[0], end = ch[ch.length - 1];
+    d = 'M' + pts[0].x.toFixed(1) + ',' + first.boxBot.toFixed(1);
+    if (first.bot - first.boxBot > 0.5) d += ' L' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
     var cur = pts[0];
     for (i = 1; i < ch.length; i++) {
       var last = i === ch.length - 1, tgt = last ? {x:e.x1, y:ch[i].top} : {x:ch[i].x, y:ch[i].top - 0.01};
@@ -518,6 +526,7 @@ function renderDiagram(diagram, opts){
       cur = tgt;
       if (!last && ch[i].bot > ch[i].top) { cur = {x:ch[i].x, y:ch[i].bot}; d += ' L' + cur.x.toFixed(1) + ',' + cur.y.toFixed(1); }
     }
+    if (end.boxTop - end.top > 0.5) d += ' L' + e.x1.toFixed(1) + ',' + end.boxTop.toFixed(1);
     var both = e.ref.dir === 'both', attrs = {d:d, class:'edge s-' + style + (status ? ' st-' + status : '')};
     if (both || !e.rev) attrs['marker-end'] = marker(style, status);
     if (both || e.rev) attrs['marker-start'] = marker(style, status);
@@ -552,7 +561,7 @@ function renderDiagram(diagram, opts){
   G.nodes.forEach(function(n){
     var ref = n.ref, T = TYPES[ref.type] || TYPES.code, w = n.w, h = n.h, target = opts.linkFor ? opts.linkFor(ref) : null;
     var g = sv('g', {class:'node t-' + (TYPES[ref.type] ? ref.type : 'code') + (ref.status ? ' st-' + ref.status : '') + (target ? ' clickable' : ''), transform:'translate(' + (n.x - w / 2).toFixed(1) + ',' + (n.y - h / 2).toFixed(1) + ')'});
-    g.appendChild(sv('title', null, (T.label + ': ' + (ref.label || ref.id)) + (ref.summary ? '\n' + ref.summary : '') + (target ? '\n(click for details)' : '')));
+    g.appendChild(sv('title', null, (T.label + ': ' + (ref.label || ref.id)) + (ref.sublabel ? '\n' + ref.sublabel : '') + (ref.summary ? '\n' + ref.summary : '') + (target ? '\n(click for details)' : '')));
     var textTop = 0;
     if (T.shape === 'pill') g.appendChild(sv('rect', {class:'shape', x:0, y:0, width:w, height:h, rx:h / 2}));
     else if (T.shape === 'hex') g.appendChild(sv('polygon', {class:'shape', points:[[13,0],[w-13,0],[w,h/2],[w-13,h],[13,h],[0,h/2]].map(function(p){ return p.join(','); }).join(' ')}));
@@ -562,7 +571,7 @@ function renderDiagram(diagram, opts){
     g.appendChild(sv('text', {class:'cap', x:w / 2, y:ty, 'text-anchor':'middle'}, T.cap));
     ty += 5;
     ref._lines.forEach(function(line){ ty += 15; g.appendChild(sv('text', {class:'lbl', x:w / 2, y:ty, 'text-anchor':'middle'}, line)); });
-    if (ref._sub) g.appendChild(sv('text', {class:'sl', x:w / 2, y:ty + 14, 'text-anchor':'middle'}, ref._sub));
+    ref._subs.forEach(function(line, i){ g.appendChild(sv('text', {class:'sl', x:w / 2, y:ty + 14 + 13 * i, 'text-anchor':'middle'}, line)); });
     if (ref.status && ref.status !== 'unchanged') {
       var bt = {added:'NEW', removed:'REMOVED', changed:'CHANGED'}[ref.status] || String(ref.status).toUpperCase(), bw = bt.length * 6.3 + 12;
       g.appendChild(sv('g', {class:'badge ' + ref.status}, sv('rect', {x:w - bw - 8, y:-8, width:bw, height:15, rx:7.5}), sv('text', {x:w - bw / 2 - 8, y:3, 'text-anchor':'middle'}, bt)));
@@ -644,11 +653,17 @@ function ioList(items, dirWord){
   var counts = {agent:0, tool:0, llm:0};
   systems.forEach(function(s){ list(s.components).forEach(function(c){ if (c.type === 'agent' || c.type === 'subagent') counts.agent++; if (c.type === 'tool' || c.type === 'mcp') counts.tool++; if (c.type === 'llm') counts.llm++; }); });
   var st = meta.stats || {}, g = DATA.global || {};
+  // a checked count comes from the list of calls; an older report only has the scanner's number
+  var calls = Array.isArray(DATA.call_sites) ? DATA.call_sites : null;
+  var real = (calls || []).filter(function(c){ return list(c.system).length; }), skipped = (calls || []).filter(function(c){ return !list(c.system).length; });
+  function callRef(c){ return el('code', {text:c.file + ':' + c.line}); }
+  function sysName(id){ var s = systems.filter(function(x){ return x.id === id; })[0]; return s ? (s.name || s.id) : id; }
+  var callStat = calls ? [real.length, 'model calls, checked'] : (st.llm_call_sites != null ? [st.llm_call_sites, 'scanner matches, not checked'] : [counts.llm, 'LLM components']);
   function stat(n, label){ return n == null ? null : el('div', {class:'stat'}, el('b', {text:String(n)}), el('span', {text:label})); }
   section('overview', [
     el('h2', {text:'Summary'}),
     DATA.summary ? el('div', {class:'lede'}, rich(DATA.summary)) : null,
-    el('div', {class:'stats'}, stat(systems.length, 'AI systems'), stat(st.llm_call_sites != null ? st.llm_call_sites : counts.llm, 'LLM call sites'), stat(counts.agent, 'agents and subagents'), stat(counts.tool, 'tools and MCP servers')),
+    el('div', {class:'stats'}, stat(systems.length, 'AI systems'), stat(callStat[0], callStat[1]), stat(counts.agent, 'agents and subagents'), stat(counts.tool, 'tools and MCP servers')),
     systems.length ? [
       renderDiagram(g, {title:'All systems', hint:'click one to jump to it', linkFor:function(n){ return n.system && systems.some(function(s){ return s.id === n.system; }) ? 'sys-' + slug(n.system) : null; }}),
       g.description ? el('p', {class:'sub', style:'margin-top:6px'}, inline(g.description)) : null,
@@ -661,7 +676,11 @@ function ioList(items, dirWord){
             el('td', {text:KINDS[s.kind] || s.kind || ''}),
             el('td', null, chip(v[0], v[1]), p.title ? el('div', {class:'sub'}, inline(p.title)) : null),
             el('td', {text:p.priority || ''}));
-        }))))
+        })))),
+      calls && calls.length ? expander('call-list', 'Model calls counted (' + real.length + ')', skipped.length ? skipped.length + (skipped.length === 1 ? ' other match was' : ' other matches were') + ' checked and left out' : null, [], [
+        real.length ? el('ul', null, real.map(function(c){ return el('li', null, callRef(c), ' ', list(c.system).map(sysName).join(', ')); })) : null,
+        skipped.length ? [el('h4', {text:'Not counted'}), el('ul', null, skipped.map(function(c){ return el('li', null, callRef(c), ' ', inline(c.skip || '')); }))] : null
+      ]) : null
     ] : null
   ]);
 })();
@@ -683,10 +702,10 @@ systems.forEach(function(s, idx){
       loc.service ? [el('dt', {text:'Lives in'}), el('dd', null, el('code', {text:loc.service}))] : null,
       list(loc.entry_points).length ? [el('dt', {text:'Entry points'}), el('dd', null, evidence(loc.entry_points))] : null,
       list(loc.files).length ? [el('dt', {text:'Main files'}), el('dd', null, list(loc.files).map(function(f, i){ return [i ? ', ' : '', el('code', {text:f})]; }))] : null,
-      list(s.models).length ? [el('dt', {text:'Models'}), el('dd', null, list(s.models).map(function(m, i){ return [i ? '; ' : '', el('b', {text:m.name || '?'}), m.used_for ? [' for ', inline(m.used_for)] : null, m.evidence ? [' ', el('code', {text:evRef(m.evidence)})] : null]; }))] : null),
+      list(s.models).length ? [el('dt', {text:'Models'}), el('dd', null, list(s.models).map(function(m, i){ return [i ? '; ' : '', el('b', {text:m.name || '?'}), m.used_for ? [' for ', inline(m.used_for)] : null, m.evidence ? evRefs(m.evidence) : null]; }))] : null),
     list(s.notes).map(function(n, i){ return expander(sysId(s) + '-note-' + i, n.title || 'Note', n.summary, [confChip(n.confidence)], [rich(n.body || ''), evidence(n.evidence)]); })
   ];
-  var extra = list(ev.strengths).length || list(ev.minor).length || p.validate;
+  var extra = list(ev.minor).length || p.validate;
 
   section(sysId(s), [
     el('div', {class:'syshead'},
@@ -696,10 +715,20 @@ systems.forEach(function(s, idx){
 
     el('h3', {text:'Main issues'}),
     issues.length ? issues.map(function(i, k){
-      var d = expander(sysId(s) + '-issue-' + k, i.title || 'Issue', null, null, [rich(i.detail || ''), evidence(i.evidence)]);
+      var d = expander(sysId(s) + '-issue-' + k, i.title || 'Issue', null, null, [rich(i.detail || ''), i.challenge ? el('p', {class:'sub'}, el('b', {text:'Challenged: '}), inline(i.challenge)) : null, evidence(i.evidence)]);
       var st = d.querySelector('.st'); st.appendChild(document.createTextNode(' ')); st.appendChild(sevChip(i.severity));
       d.classList.add('sev-' + (i.severity || 'low')); return d;
     }) : el('p', {class:'sub', text:'No significant issues found.'}),
+
+    list(ev.guarantees).length ? [el('h3', {text:'Guarantees'}), list(ev.guarantees).map(function(g, k){
+      var G = GUARANTEES[g.status] || [g.status || '', ''];
+      return expander(sysId(s) + '-guarantee-' + k, g.claim || 'Guarantee', null, [chip(G[0], G[1])], [
+        el('dl', {class:'kv'},
+          el('dt', {text:'Enforced by'}), el('dd', null, inline(g.enforced_by || '')),
+          el('dt', {text:'What breaks it'}), el('dd', null, inline(g.breaks_when || '')),
+          el('dt', {text:'Test'}), el('dd', null, typeof g.test === 'string' ? g.test : evRefs(g.test))),
+        evidence(g.evidence)]);
+    })] : null,
 
     el('h3', {text:'Recommendation'}),
     el('p', null, el('b', null, inline(p.title || v[0] || '')), p.effort ? el('span', {class:'sub'}, ' · effort ' + p.effort) : null),
@@ -721,8 +750,7 @@ systems.forEach(function(s, idx){
         ]);
       })),
     expander(sysId(s) + '-how', 'How it works', 'Purpose, inputs and outputs, location, models' + (list(s.notes).length ? ', ' + list(s.notes).map(function(n){ return String(n.title || '').toLowerCase(); }).join(', ') : ''), [confChip(s.confidence)], howBody),
-    extra ? expander(sysId(s) + '-more', 'Strengths, minor issues, before adopting', null, [], [
-      list(ev.strengths).length ? [el('h4', {text:'What works well'}), bullets(ev.strengths)] : null,
+    extra ? expander(sysId(s) + '-more', 'Minor issues, before adopting', null, [], [
       list(ev.minor).length ? [el('h4', {text:'Minor issues', style:'margin-top:10px'}), bullets(ev.minor)] : null,
       p.validate ? [el('h4', {text:'Before adopting the proposal', style:'margin-top:10px'}), el('p', null, inline(p.validate))] : null
     ]) : null
@@ -782,7 +810,7 @@ function renderWrapUp(wu){
   if (oq.length || lim.length) {
     tocLink('open', 'Open questions');
     section('open', [el('h2', {text:lim.length ? 'Open questions and limits' : 'Open questions'}),
-      oq.length ? el('ul', null, oq.map(function(q){ return el('li', null, inline(typeof q === 'string' ? q : (q.question || '')), (q && q.evidence) ? [' ', el('code', {text:evRef(q.evidence)})] : null); })) : null,
+      oq.length ? el('ul', null, oq.map(function(q){ return el('li', null, inline(typeof q === 'string' ? q : (q.question || '')), (q && q.evidence) ? evRefs(q.evidence) : null); })) : null,
       lim.length ? [el('h3', {text:'Limits of this audit'}), bullets(lim)] : null,
       el('p', {class:'note'}, chip('verified', 'good'), ' read in the code · ', chip('inferred', 'warn'), ' deduced from names or config · ', chip('unknown'), ' not determinable from the code')]);
   }

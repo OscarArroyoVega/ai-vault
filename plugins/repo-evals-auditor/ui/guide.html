@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Repo audit guide</title>
+<title>evals-audit</title>
+<link rel="icon" id="icon" href="data:,">
 <style>
 @font-face{font-family:"Google Sans";src:url(fonts/google-sans-latin-ext-wght-normal.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Google Sans";src:url(fonts/google-sans-latin-wght-normal.woff2) format("woff2");font-weight:400 700;font-display:swap}
@@ -32,6 +33,7 @@ button.main:hover:not(:disabled){background:#a9360a;border-color:#a9360a}
 .arrow{display:grid;place-items:center;width:25px;height:17px;border-radius:99px;background:var(--cream);color:var(--orange);margin-inline-end:-8px;flex:none;transition:transform .18s}
 .arrow svg.ic{stroke-width:2;width:11px;height:11px}button.main:hover:not(:disabled) .arrow{transform:translateX(3px)}
 button.link{border:0;background:none;padding:6px 0;min-height:0;color:var(--orangeink);text-decoration:underline;text-underline-offset:4px}
+.dark button.link{color:var(--peach)}
 :focus-visible{outline:2px solid var(--orange);outline-offset:3px}.dark :focus-visible{outline-color:var(--salmon)}main:focus{outline:0}
 textarea{width:100%;min-height:72px;border:1px solid var(--field);border-radius:9px;padding:9px 12px;background:var(--white);resize:vertical}
 label{display:block;font-weight:500;margin-bottom:6px;font-size:13.5px}
@@ -40,12 +42,20 @@ svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .wrap{max-width:1200px;margin:auto;padding-inline:max(16px,2.5vw)}
 /* The bar floats over the page and always says whose turn it is. */
 body{padding-top:10px}header{position:sticky;top:10px;z-index:5}
-.bar{display:flex;align-items:center;gap:8px 26px;min-height:54px;padding:7px 9px 7px 20px;background:var(--card);border-radius:14px;box-shadow:0 4px 18px rgba(18,43,35,.07)}
-.repo{margin:0;font-weight:560;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.status{margin:0 auto 0 0;max-width:none;display:flex;align-items:center;gap:10px;padding:5px 13px;border-radius:99px;background:var(--page);font-size:13.5px;line-height:1.35}
-.dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--field)}
-.you .dot{background:var(--orange)}.busy .dot{background:var(--ok);animation:beat 1.1s infinite alternate}
-@keyframes beat{to{opacity:.2}}
+.bar{display:flex;align-items:center;gap:8px 26px;min-height:52px;padding:6px 9px 6px 20px;background:var(--card);border-radius:14px 14px 0 0}header{filter:drop-shadow(0 4px 12px rgba(18,43,35,.1))}
+.repo{margin:0 auto 0 0;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.repo b{font-weight:640;color:var(--orangeink)}.repo span{font-weight:560;margin-inline-start:9px;padding-inline-start:10px;border-inline-start:1.5px solid var(--line)}
+.turn{position:relative;overflow:hidden;display:flex;align-items:center;gap:6px 13px;min-height:48px;padding:7px 9px 7px 20px;border-radius:0 0 14px 14px;background:var(--sage);line-height:1.35}
+.turn p{margin:0;flex:1;max-width:none}.turn p b{font-size:16px;font-weight:620;margin-inline-end:8px}.turn time{font-size:13.5px;white-space:nowrap;padding-inline-end:11px}
+.turn.busy{background:var(--mid);color:var(--cream)}.turn.you{background:var(--orange);color:#fff}.turn.lost{background:var(--peach);color:#7a2908}
+.turn.you .main{background:#fff;border-color:#fff;color:var(--orangeink);min-height:34px;padding-block:4px}.turn.you .arrow{background:var(--orange);color:#fff}
+/* While Claude works, a light runs along the lower edge of the bar. */
+.turn.busy::after{content:"";position:absolute;inset:auto 0 0;height:4px;background:linear-gradient(90deg,transparent,var(--salmon),transparent) 0 0/38% 100% no-repeat;animation:run 1.9s linear infinite}
+@keyframes run{from{background-position:-62% 0}to{background-position:162% 0}}
+.spin{display:inline-block;flex:none;width:1.25em;height:1.25em;border-radius:50%;border:.17em solid rgba(140,160,148,.4);border-top-color:var(--salmon);animation:spin .9s linear infinite;vertical-align:-.25em}
+@keyframes spin{to{transform:rotate(1turn)}}
+body.silent .spin{animation:none;opacity:.35}.spin.big{width:44px;height:44px;border-width:5px}
+.sign{flex:none;display:grid;place-items:center;width:24px;height:24px;font-size:18px}.you .sign::before{content:"!";width:23px;height:23px;border-radius:50%;background:#fff;color:var(--orangeink);font-weight:700;font-size:15px;line-height:23px;text-align:center}
+.lost .sign::before{content:"?";font-weight:700}
 main{padding-block:22px 72px}
 section{margin-bottom:46px}
 .card{background:var(--card);border-radius:14px;padding:20px 22px}
@@ -66,6 +76,7 @@ button.num{min-height:0;text-align:center}button.num:hover:not(:disabled){border
 .num.low,button.num.low:hover{background:var(--cream);border-color:var(--soft);color:var(--ink)}
 .num.off,button.num.off:hover{background:#c4dccb;color:#0f4a32}.num.aside,button.num.aside:hover{background:transparent;border-color:var(--field);color:var(--soft)}
 .dark .num.aside{color:var(--mist);border-style:dashed}
+.auditbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;margin-bottom:16px}.auditline{display:flex;align-items:center;gap:14px;font-size:14px;margin-inline-start:auto}.auditline button{min-height:34px;padding-block:4px}
 .legend{display:grid;gap:5px;list-style:none;margin:0;padding:0;font-size:13.5px}.legend li{display:flex;gap:8px;align-items:center}
 .legend .num{min-width:13px;width:13px;height:13px;border-radius:4px;padding:0}
 .mapcols{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px;align-items:start}
@@ -89,6 +100,7 @@ svg text{font:500 13px "Google Sans",system-ui,sans-serif;fill:var(--ink)}
 .edge{fill:none;stroke:rgba(245,162,124,.42);stroke-width:1.1;stroke-dasharray:4 5}
 .edge.on{stroke:var(--salmon);stroke-width:1.7;stroke-dasharray:none}
 .state{display:inline-block;border-radius:7px;padding:3px 9px;font-size:12.5px;line-height:1.45;font-weight:450;background:var(--page);white-space:nowrap}
+.state.busy::before{content:"";display:inline-block;width:.8em;height:.8em;margin-inline-end:6px;vertical-align:-.08em;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:var(--salmon);animation:spin .9s linear infinite}
 .top .state{background:var(--white)}.top .state.you,.state.you{background:var(--orange);color:var(--white)}.top .state.busy,.state.busy{background:var(--ink);color:var(--cream)}.top .state.good,.state.good{background:#d3e6d8;color:#0f4a32}.state.off{background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--soft)}
 .filters{display:grid;gap:10px;margin-bottom:20px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{min-height:31px;padding:3px 13px;font-size:13.5px;border-color:transparent;background:var(--sage)}
@@ -117,7 +129,7 @@ td:nth-child(2){width:46%}
 .steps .past i{background:var(--cream);color:var(--orange)}.steps .now i{background:var(--orange);color:#fff}
 .steps .past,.steps .now{color:var(--cream)}.steps span{font-size:14px}.steps .now span{font-weight:560}
 .work{display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto 1fr;gap:16px 18px;align-items:start}
-.side{grid-column:2;grid-row:1/3;position:sticky;top:80px;max-height:calc(100vh - 94px);overflow-y:auto}
+.side{grid-column:2;grid-row:1/3;position:sticky;top:126px;max-height:calc(100vh - 140px);overflow-y:auto}
 .rest{display:grid;gap:16px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pair .dark{padding:20px 22px;border-radius:14px}
@@ -165,18 +177,21 @@ kbd{font:500 11px/1 "Google Sans",system-ui,sans-serif;border:1px solid currentC
 thead{display:none}tbody{display:grid;gap:8px}.index{padding:10px}tr.go{display:grid;grid-template-columns:40px minmax(0,1fr);background:var(--white);border:1px solid transparent;border-radius:10px;padding:12px}tr.go:hover,tr.go:focus-within{border-color:var(--orange)}
 td,td:first-child,td:last-child,td:nth-child(2){border:0;padding:3px 0;width:auto;grid-column:2;background:none}td:first-child{grid-column:1;grid-row:1/9}td[data-l]::before{content:attr(data-l) ': ';color:var(--soft)}td[data-l] .soft{display:inline;margin-inline-start:6px}
 .grid tr.go{grid-template-columns:repeat(2,minmax(0,1fr))}.grid td,.grid td:last-child{grid-column:auto;width:auto}.grid td:first-child{grid-column:1/-1;grid-row:auto;width:auto}.grid td:first-child::before{content:none}}
-@media(max-width:620px){.bar{flex-wrap:wrap;padding:12px 14px}.status{flex:1 1 100%;order:3}#jump{margin-inline-start:auto}.tabs{order:4;flex:1 1 100%;overflow-x:auto}.tabs button{flex:1;text-align:center;padding-inline:8px}textarea{font-size:16px}.bar .main{min-height:36px}header{position:static}
+@media(max-width:620px){.bar{flex-wrap:wrap;padding:12px 14px}.turn{flex-wrap:wrap;padding:9px 14px}.tabs{flex:1 1 100%;overflow-x:auto}.tabs button{flex:1;text-align:center;padding-inline:8px}textarea{font-size:16px}.bar .main{min-height:36px}header{position:static}
 .steps span{font-size:13px}
 .top{gap:12px}.top>.num{min-width:34px;height:34px;font-size:15px;border-radius:9px}.card,.pair .dark{padding:17px}section{margin-bottom:40px}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<link rel="stylesheet" href="plan.css">
 </head>
 <body>
-<header class="wrap"><div class="bar"><p class="repo" id="repo">Repo audit</p>
-<p class="status busy" id="status" role="status"><span class="dot"></span><span id="statustext">Connecting</span></p><nav id="tabs" class="tabs" aria-label="Places" hidden></nav><span id="jump"></span></div></header>
-<main class="wrap" id="main" tabindex="-1"></main>
+<header class="wrap"><div class="bar"><p class="repo"><b>evals-audit</b><span id="repo"></span></p><nav id="tabs" class="tabs" aria-label="Places" hidden></nav></div>
+<div class="turn" id="turn"><span class="sign" id="sign"></span><p role="status"><b id="turnhead"></b> <span id="statustext">Connecting</span></p><time id="turntime"></time><span id="jump"></span></div></header>
+<div class="shell"><nav id="plan" aria-label="The plan" hidden></nav><main class="wrap" id="main" tabindex="-1"></main></div>
+<script src="plan.js"></script>
+<script src="diagram.js"></script>
+<script>/* A server that was started by an older version does not have the diagrams. */ window.planPicture ||= () => null; window.stepPicture ||= () => null;</script>
 <script>
-{
 const KEY = location.hash.slice(1), NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
 const AREAS = {
@@ -186,16 +201,18 @@ const AREAS = {
   dataset: ['Datasets', 'The examples that quality is measured on.'],
   observability: ['Tracing', 'What must be recorded to explain a bad result.'],
   feedback: ['User feedback', 'What users tell you, and where it goes.'],
-  rl: ['Learning loops', 'Code or models that change from past results.']};
+  bug: ['Bugs', 'The software does something wrong today.'],
+  rl: ['Learning loops', 'Code or models that change from past results.'],
+  other: ['Other', 'Something else worth knowing.']};
 const LEVEL = {high: ['High', 'Fix first'], medium: ['Medium', 'Fix next'], low: ['Low', 'Can wait']};
 // Each state of a problem: its label, how the label looks, and its place on the problem's own line.
 const STATE = {
-  open: ['To decide', '', 0], later: ['Later', 'off', 0], no: ['Not a problem', 'off', 0],
+  open: ['Open', '', 0], later: ['Later', 'off', 0], no: ['Not a problem', 'off', 0],
   planning: ['Claude is planning', 'busy', 1], approve: ['Approve the plan', 'you', 1],
   fixing: ['Claude is fixing', 'busy', 2], undoing: ['Being undone', 'busy', 2], stuck: ['Question for you', 'you', 2],
-  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4]};
-const GROUPS = {all: ['All', () => true], you: ['Needs you', s => STATE[s][1] === 'you'], open: ['To decide', s => s === 'open'],
-  busy: ['In progress', s => STATE[s][1] === 'busy'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', s => s === 'later' || s === 'no']};
+  review: ['Review the fix', 'you', 3], solved: ['Solved', 'good', 4], planned: ['In the plan', '', 1], shown: ['Shown by a test', 'good', 1]};
+const GROUPS = {all: ['All', () => true], gaps: ['Tests and evals', (s, f) => !f.app], app: ['The software itself', (s, f) => f.app], you: ['Needs you', s => STATE[s][1] === 'you'],
+  busy: ['In progress', s => STATE[s][1] === 'busy'], planned: ['In the plan', s => s === 'planned'], solved: ['Solved', s => s === 'solved'], aside: ['Later or dropped', (s, f) => s === 'later' && !f.app || s === 'no']};
 const KIND = {code: 'code', model: 'uses a model', mixed: 'code and model', evaluation: 'measures quality', training: 'trains or tunes'};
 let data = null, version = '', where = {}, draft = {}, lost = 0, error = '', quiet = 0, busy = false;
 let group = 'all', area = '', picked = null; // the filters of the index, and the system selected on the map
@@ -237,11 +254,14 @@ const systems = () => data.map ? data.map.systems : [];
 const home = f => systems().find(s => s.files.includes(f.evidence[0].file)) || systems().find(s => f.evidence.some(e => s.files.includes(e.file)));
 const look = f => ({solved: 'off', later: 'aside', no: 'aside'}[item(f).state] || f.severity);
 const mark = f => f.number + (item(f).state === 'solved' ? '✓' : '');
-const tile = f => el('button', {class: 'num ' + look(f), title: f.title, 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]} priority. ${STATE[item(f).state][0]}`, on: () => go({id: f.id})}, mark(f));
+const tile = f => el('button', {class: 'num ' + look(f), title: f.title, 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]} priority. ${named(f)}`, on: () => go({id: f.id})}, mark(f));
 const num = f => el('span', {class: 'num ' + look(f), 'aria-label': `Problem ${f.number}, ${f.severity}`}, mark(f));
 const queue = () => problems().filter(f => STATE[item(f).state][1] === 'busy').sort((a, b) => item(a).since - item(b).since);
+// What is wrong in the software itself is never solved here, so its states have other names.
+const APP = {open: 'In the report', later: 'In the report', planned: 'A test is planned'};
+const named = f => f.app && APP[item(f).state] || STATE[item(f).state][0];
 const label = f => {
-  const [text, kind] = STATE[item(f).state];
+  const kind = STATE[item(f).state][1], text = named(f);
   return el('span', {class: 'state ' + kind}, kind === 'busy' && queue()[0] !== f ? 'Waiting for Claude' : text);
 };
 
@@ -254,7 +274,7 @@ function noteBox(key, text, then) {
 }
 
 /* ---- the map ---- */
-function layout(list) {
+function layout(list, most = 5) {
   const ids = new Set(list.map(s => s.id)), next = new Map(list.map(s => [s.id, (s.depends_on || []).filter(d => ids.has(d) && d !== s.id)]));
   const seen = new Map(), order = [];
   const visit = id => { // depth first; an edge back to an open node closes a cycle and is left out of the ranking
@@ -276,18 +296,20 @@ function layout(list) {
     const mean = id => near.get(id).length ? near.get(id).reduce((a, n) => a + place.get(n), 0) / near.get(id).length : place.get(id);
     rows.forEach(r => { const m = new Map(r.map(id => [id, mean(id)])); r.sort((a, b) => m.get(a) - m.get(b)); put(); });
   }
-  return rows.flatMap(r => r.length > 5 ? [r.slice(0, Math.ceil(r.length / 2)), r.slice(Math.ceil(r.length / 2))] : [r]);
+  return rows.flatMap(r => r.length > most ? [r.slice(0, Math.ceil(r.length / 2)), r.slice(Math.ceil(r.length / 2))] : [r]);
 }
-function lines(text, max) {
+function lines(text, max, most = 3) {
   const out = [''];
   for (const word of text.split(/\s+/)) {
     const last = out[out.length - 1];
     if (last && (last + ' ' + word).length > max) out.push(word); else out[out.length - 1] = (last + ' ' + word).trim();
   }
-  return out.length > 3 ? [out[0], out[1], out[2].slice(0, max - 1) + '…'] : out;
+  return out.length > most ? [...out.slice(0, most - 1), out[most - 1].slice(0, max - 1) + '…'] : out;
 }
-function diagram(chosen, pick) {
-  const pins = problems().length > 0, W = 206, H = pins ? 94 : 72, GX = 20, GY = 42, rows = layout(systems()), most = Math.max(...rows.map(r => r.length));
+// With `acts`, the numbers on a system are the parts of a plan that act there, instead of its problems.
+function diagram(chosen, pick, acts) {
+  const pinsOf = s => acts ? acts.marks.get(s.id) : problems().filter(f => home(f) === s).map(f => ({look: look(f), text: String(mark(f)), title: f.title, label: `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]}. ${named(f)}`, open: () => go({id: f.id})}));
+  const pins = acts || problems().length > 0, W = 206, H = pins ? 94 : 72, GX = 20, GY = 42, rows = layout(systems()), most = Math.max(...rows.map(r => r.length));
   const width = most * (W + GX) - GX + 8, height = rows.length * (H + GY) - GY + 8, at = new Map();
   rows.forEach((r, y) => r.forEach((id, i) => at.set(id, [4 + (width - 8 - (r.length * (W + GX) - GX)) / 2 + i * (W + GX), 4 + y * (H + GY)])));
   const pic = svg('svg', {viewBox: `0 0 ${width} ${height}`, width, height, role: 'group', 'aria-label': 'Systems and what each one uses'});
@@ -300,23 +322,23 @@ function diagram(chosen, pick) {
     pic.append(svg('path', {d, class: 'edge' + (from === chosen || to === chosen ? ' on' : '')}));
   }
   for (const s of systems()) {
-    const [x, y] = at.get(s.id), hits = problems().filter(f => home(f) === s);
+    const [x, y] = at.get(s.id), hits = pinsOf(s), touched = acts?.files.get(s.id);
     const name = lines(s.name, 22), sub = KIND[s.kind] || s.kind, calm = pins && !hits.length;
     // Systems with problems stand out; the others stay in the background.
-    const group = svg('g', {class: `node${calm ? ' calm' : ''}${s.id === chosen ? ' on' : ''}`, tabindex: 0, role: 'button', 'aria-label': `${s.name}, ${sub}${pins ? `, ${hits.length} problems` : ''}`, 'data-id': s.id},
+    const group = svg('g', {class: `node${calm ? ' calm' : ''}${touched ? ' touched' : ''}${s.id === chosen ? ' on' : ''}`, tabindex: 0, role: 'button', 'aria-label': `${s.name}, ${sub}${acts ? `, ${plural(hits.length, 'part')} of the plan` : pins ? `, ${hits.length} problems` : ''}${touched ? `, the plan touches ${[...touched].join(', ')}` : ''}`, 'data-id': s.id},
       svg('rect', {class: 'face', x, y, width: W, height: H, rx: 12}), svg('rect', {class: 'tile', x: x + 10, y: y + 10, width: 32, height: 32, rx: 9}), icon(s.kind, {x: x + 17, y: y + 17, width: 18, height: 18}));
     name.forEach((line, i) => { const t = svg('text', {x: x + 52, y: y + (name.length === 1 ? 31 : 23) + i * 16}); t.textContent = line; group.append(t); });
     if (!hits.length) { const t = svg('text', {x: x + 12, y: y + H - 11, class: 'sub'}); t.textContent = sub; if (name.length < 3 || pins) group.append(t); }
     group.addEventListener('click', () => pick(s.id));
     group.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(s.id); } });
     pic.append(group);
-    const step = Math.min(29, (W - 46) / Math.max(hits.length - 1, 1));
-    hits.forEach((f, i) => {
-      const cx = x + 23 + i * step, cy = y + H - 20, open = () => go({id: f.id});
-      const pin = svg('g', {class: 'pin ' + look(f), tabindex: 0, role: 'button', 'aria-label': `Problem ${f.number}: ${f.title}. ${LEVEL[f.severity][0]}. ${STATE[item(f).state][0]}`},
-        svg('rect', {x: cx - 12.5, y: cy - 12.5, width: 25, height: 25, rx: 7}));
-      const t = svg('text', {x: cx, y: cy + 4.5}); t.textContent = mark(f);
-      const tip = svg('title'); tip.textContent = f.title;
+    const wide = acts ? 33 : 25, step = Math.min(wide + 4, (W - 20 - wide) / Math.max(hits.length - 1, 1));
+    hits.forEach(({look, text, title, label, open}, i) => {
+      const cx = x + 10 + wide / 2 + i * step, cy = y + H - 20;
+      const pin = svg('g', {class: 'pin ' + look, tabindex: 0, role: 'button', 'aria-label': label || title},
+        svg('rect', {x: cx - wide / 2, y: cy - 12.5, width: wide, height: 25, rx: 7}));
+      const t = svg('text', {x: cx, y: cy + 4.5}); t.textContent = text;
+      const tip = svg('title'); tip.textContent = title;
       pin.append(t, tip);
       pin.addEventListener('click', open);
       pin.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
@@ -334,8 +356,8 @@ function systemBox(s) {
 const pickSystem = id => { picked = picked === id ? null : id; draw(); document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({preventScroll: true}); };
 
 function checkMap() {
-  if (!data.map) return [el('section', {class: 'dark glow'}, eye('Getting started'), h(1, 'Claude is ', dim('reading your code')),
-    el('p', {}, 'First you check a map of your software. Then you get a map of its problems, and solve them one at a time, in any order. Nothing in your code changes before you approve a plan for it.'),
+  if (!data.map) return [el('section', {class: 'dark glow atwork'}, spinner('big'), eye('Getting started'), h(1, 'Claude is ', dim('reading your code')),
+    el('p', {}, 'First you check a map of your software. Then you see what its tests and evals miss, and what is wrong in the software itself. The audit only reads: it changes nothing in your code.'),
     el('p', {class: 'soft'}, 'You can leave this tab open. Its title changes when it is your turn.'))];
   const s = systems().find(x => x.id === picked) || systems()[0], key = 'map' + data.state.ask;
   const wrong = el('button', {on: () => send({ok: false, ask: data.state.ask, note: drafted(key).note})}, 'It is wrong, redo the map');
@@ -343,20 +365,20 @@ function checkMap() {
   const answer = data.state.waiting && el('div', {class: 'card'}, h(3, 'Is the map right?'), noteBox(key, 'Anything missing or wrong? (optional)', set),
     el('div', {class: 'do'}, main('Looks right, find problems', () => send({ok: true, ask: data.state.ask, note: drafted(key).note}), {disabled: busy}), wrong), error && el('p', {class: 'err', role: 'alert'}, error));
   set();
-  return [el('section', {class: 'dark glow'}, el('div', {class: 'lead'}, el('div', {}, eye('Your software'), h(1, 'Is this how ', dim('it works?')), el('p', {}, data.map.summary))),
+  return [el('section', {class: 'dark glow'}, el('div', {class: 'lead'}, el('div', {}, eye('Your software'), data.mapped && !data.state.waiting ? h(1, 'Claude is ', dim('looking for gaps')) : h(1, 'Is this how ', dim('it works?')), el('p', {}, data.map.summary))),
     el('div', {class: 'mapcols'}, el('div', {}, diagram(s.id, id => { picked = id; draw(); document.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({preventScroll: true}); }),
       el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see its details.')), el('div', {class: 'stack'}, answer, systemBox(s))))];
 }
 
 /* ---- home: the map of problems and their index ---- */
 function homeView() {
-  const all = problems(), left = all.filter(f => !['solved', 'later', 'no'].includes(item(f).state)), solved = all.filter(f => item(f).state === 'solved').length;
+  const all = problems(), gaps = all.filter(f => !f.app && item(f).state !== 'no'), app = all.filter(f => f.app && item(f).state !== 'no'), left = gaps.filter(f => !['solved', 'later'].includes(item(f).state)), solved = gaps.filter(f => item(f).state === 'solved').length;
   if (!all.length) return [el('section', {class: 'dark glow'}, eye('Map of problems'), h(1, 'No problems ', dim('found')), el('p', {}, 'Nothing is missing enough to matter today.'), diagram(null, pickSystem)), extras()];
   const s = systems().find(x => x.id === picked);
   // What needs the person comes before the next problem to decide; the list is already in order of priority.
   const first = all.find(f => STATE[item(f).state][1] === 'you') || all.find(f => item(f).state === 'open');
   const inArea = f => (!area || f.area === area) && (!s || home(f) === s);
-  const shown = all.filter(f => inArea(f) && GROUPS[group][1](item(f).state));
+  const shown = all.filter(f => inArea(f) && GROUPS[group][1](item(f).state, f));
   const chip = (text, on, act) => el('button', {'aria-pressed': String(on), on: act}, text);
   const lost = all.filter(f => !home(f));
   const start = first && item(first).state === 'open';
@@ -364,18 +386,19 @@ function homeView() {
     el('td', {}, el('button', {class: 'link'}, f.title), el('div', {class: 'soft'}, AREAS[f.area][0] + (home(f) ? ' · ' + home(f).name : ''))),
     el('td', {'data-l': 'Fix'}, f.fix || f.action.split(/(?<=[.!?])\s/)[0]), el('td', {'data-l': 'Priority'}, LEVEL[f.severity][0], el('div', {class: 'soft'}, LEVEL[f.severity][1])), el('td', {}, label(f)));
   return [el('section', {class: 'dark glow'},
-      el('div', {class: 'lead'}, el('div', {}, eye('Map of problems'), left.length ? h(1, `${left.length} problem${left.length === 1 ? '' : 's'} `, dim(`to solve in ${data.repo}`)) : h(1, 'Every problem ', dim('has been dealt with')),
-          el('p', {}, data.state.phase === 'done' && data.state.message || 'Pick any number, on the map or in the index below, and solve it on its own.')),
-        el('div', {}, el('p', {class: 'score'}, `${solved} / ${all.length}`, el('small', {}, 'solved')), el('div', {class: 'tiles', role: 'group', 'aria-label': 'All problems'}, all.map(tile)))),
+      el('div', {class: 'lead'}, el('div', {}, eye('Map of problems'), left.length ? h(1, `${plural(left.length, 'gap')} `, dim('in tests, evals and data')) : h(1, 'No open gap ', dim('in tests, evals and data')),
+          el('p', {}, building() ? data.map.summary : data.state.phase === 'done' && data.state.message || 'Nothing in your code was changed. Pick any number to see what can go wrong and what to do about it.'),
+          app.length > 0 && el('p', {}, `${plural(app.length, 'more thing')} to improve in the software itself. `, el('button', {class: 'link', on: () => go({tab: 'improve'})}, 'Read the improvement report'))),
+        el('div', {}, solved > 0 && el('p', {class: 'score'}, `${solved} / ${gaps.length}`, el('small', {}, 'gaps closed')), el('div', {class: 'tiles', role: 'group', 'aria-label': 'All problems'}, all.map(tile)))),
       el('div', {class: 'mapcols'}, el('div', {}, diagram(picked, pickSystem),
           lost.length > 0 && el('p', {}, 'Not on the map: ', lost.map(f => [tile(f), ' ']))),
-        el('div', {class: 'stack'}, s ? systemBox(s) : first && el('div', {class: 'card'}, eye(start ? 'Start here' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
+        el('div', {class: 'stack'}, s ? systemBox(s) : first && !building() && el('div', {class: 'card'}, eye(start ? 'Most serious' : 'Needs you'), h(3, first.title), first.fix && el('p', {}, first.fix, '.'), el('p', {}, el('span', {class: 'tag ' + first.severity}, LEVEL[first.severity][0] + ' priority')),
             main(`${start ? 'Open' : STATE[item(first).state][0] + ', no.'} ${start ? 'problem ' : ''}${first.number}`, () => go({id: first.id}))),
           el('p', {class: 'soft'}, 'A line joins a system to one it uses. Select a box to see only its problems.'),
           el('ul', {class: 'legend'}, Object.entries(LEVEL).map(([k, [name]]) => el('li', {}, el('span', {class: 'num ' + k}), `${name} priority, ${all.filter(f => f.severity === k).length}`)),
             el('li', {}, el('span', {class: 'num off'}), 'Solved'), el('li', {}, el('span', {class: 'num aside'}), 'Later or not a problem'))))),
-    el('section', {}, eye('Index'), h(2, 'Problems, fixes ', dim('and recommendations')),
-      el('div', {class: 'filters'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'State'}, Object.entries(GROUPS).map(([k, [name, test]]) => { const n = all.filter(f => inArea(f) && test(item(f).state)).length;
+    el('section', {}, eye('Index'), h(2, 'What was found ', dim('and what to do')),
+      el('div', {class: 'filters'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'State'}, Object.entries(GROUPS).map(([k, [name, test]]) => { const n = all.filter(f => inArea(f) && test(item(f).state, f)).length;
         return (n > 0 || k === 'all' || k === group) && chip(`${name} ${n}`, group === k, () => { group = k; draw(); }); })),
       el('div', {class: 'chips', role: 'group', 'aria-label': 'Category'}, chip('Every category', !area, () => { area = ''; draw(); }),
         Object.keys(AREAS).filter(a => all.some(f => f.area === a)).map(a => chip(AREAS[a][0], area === a, () => { area = a; draw(); })),
@@ -383,7 +406,7 @@ function homeView() {
       area && el('p', {class: 'soft'}, AREAS[area][1]),
       shown.length ? el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Problem', 'Suggested fix', 'Priority', 'State'].map(t => el('th', {scope: 'col'}, t)))), el('tbody', {}, shown.map(row)))) : el('p', {}, 'No problem matches these filters.')),
     extras(),
-    data.state.phase !== 'done' && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'Done for now?'), el('p', {}, 'Claude writes a summary. Whatever is still open stays in the report.')),
+    data.state.phase !== 'done' && !building() && el('section', {class: 'dark glow end'}, el('div', {}, h(3, 'What comes next'), el('p', {}, 'To close the gaps in one guided plan, with tracing, tests, datasets and evals, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code. What is wrong in the software itself is yours to fix, with the improvement report.')),
       main(data.state.finish ? 'Claude is writing the summary' : 'Finish the audit', () => send({finish: true}), {disabled: busy || data.state.finish || queue().length > 0}), error && el('p', {role: 'alert'}, error))];
 }
 const list = (title, items) => (items || []).length > 0 && el('details', {}, el('summary', {}, title), el('ul', {}, items.map(x => el('li', {}, x))));
@@ -410,11 +433,13 @@ const checks = runs => (runs || []).length ? runs.map(r => el('details', {}, el(
   : el('p', {}, 'No check was recorded for this fix.');
 const changeBox = (c, runs) => c && [el('p', {}, c.summary), c.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + c.unplanned.join(', ')), h(3, 'Checks'), checks(runs),
   el('details', {open: true}, el('summary', {}, 'What changed'), el('p', {class: 'soft'}, 'From git, commit ', el('code', {}, c.commit.slice(0, 10))),
-    el('pre', {class: 'diff', tabindex: 0}, c.diff.split('\n').map(l => el('span', {class: /^(diff|index|---|\+\+\+|@@|new file|deleted)/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''}, l || ' '))),
+    el('pre', {class: 'diff', tabindex: 0}, diffLines(c.diff)),
     c.cut && el('p', {}, 'The rest is too long to show. See it with git show.'))];
+function diffLines(diff) { return diff.split('\n').map(l => el('span', {class: /^(diff|index|---|\+\+\+|@@|new file|deleted)/.test(l) ? 'meta' : l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : ''}, l || ' ')); }
 
 // What the person can do in the problem's present state. The server checks every action again.
 function panel(f) {
+  if (!f.asked && ['open', 'later', 'no', 'planned', 'shown', 'solved'].includes(item(f).state)) return foundPanel(f);
   const it = item(f), key = `${f.id} ${it.state} ${it.since || 0}`, d = drafted(key), needs = [];
   const act = (text, act, {main: first, note, off} = {}) => {
     const click = () => send({finding: f.id, act, seen: it.state, note: d.note, option: d.option});
@@ -430,11 +455,8 @@ function panel(f) {
   };
   const said = it.note && el('p', {}, el('b', {}, 'You said: '), it.note);
   if (['open', 'later', 'no'].includes(it.state)) {
-    if (f.choice && !d.option) d.option = it.option || f.choice.options[f.choice.recommended].label;
     return box({open: 'What should happen with it?', later: 'You left this for later', no: 'You said this is not a problem'}[it.state],
-      [said, f.choice && [el('p', {}, el('b', {}, f.choice.question)), el('div', {class: 'pick'}, f.choice.options.map((o, i) => el('button', {'aria-pressed': String(d.option === o.label), on: () => { d.option = o.label; save(); draw(); }},
-        el('b', {}, o.label + (i === f.choice.recommended ? ' (recommended)' : '')), o.effect)))],
-        el('p', {}, 'If you choose to fix it, Claude writes a plan first. Nothing changes until you approve that plan.')],
+      [said, el('p', {}, 'If you choose to fix it, Claude writes a plan first. Nothing changes until you approve that plan.')],
       'A note for Claude (needed for "Not a problem")', act('Fix it', 'fix', {main: true}), it.state !== 'later' && act('Later', 'later'), it.state !== 'no' && act('Not a problem', 'no', {note: true}));
   }
   if (it.state === 'approve') return box('Approve this plan?', planBox(it.plan), 'Want something different? Say what.', act('Approve and fix', 'approve', {main: true}), act('Change the plan', 'revise', {note: true}), act('Later', 'later'));
@@ -448,15 +470,16 @@ function panel(f) {
 function problemView(f) {
   const at = problems().indexOf(f), next = problems()[at + 1], prev = problems()[at - 1], place = home(f);
   const users = place ? systems().filter(s => (s.depends_on || []).includes(place.id)) : [], used = place ? systems().filter(s => (place.depends_on || []).includes(s.id)) : [];
-  const shows = ['review', 'solved'].includes(item(f).state) && item(f).change;
+  const shows = ['review', 'solved', 'shown'].includes(item(f).state) && item(f).change;
   return [el('div', {class: 'crumb'}, el('button', {on: () => go({})}, '← All problems'), el('div', {}, prev && el('button', {on: () => go({id: prev.id})}, `← No. ${prev.number}`), next && el('button', {on: () => go({id: next.id})}, `No. ${next.number} →`))),
     el('div', {class: 'top'}, num(f), el('div', {}, eye(AREAS[f.area][0]), h(1, f.title), el('span', {class: 'tag ' + f.severity}, `${LEVEL[f.severity][0]} priority`), place && el('span', {class: 'tag'}, place.name), label(f))),
-    el('section', {class: 'dark glow', style: 'margin-bottom:16px'}, line(item(f).state)),
+    f.asked && el('section', {class: 'dark glow', style: 'margin-bottom:16px'}, line(item(f).state)),
     el('div', {class: 'work'},
-      el('div', {class: 'rest'}, shows && el('div', {class: 'card'}, eye('The fix'), h(3, 'What Claude did'), changeBox(item(f).change, item(f).runs)),
+      el('div', {class: 'rest'}, shows && el('div', {class: 'card'}, eye(f.app ? 'The test' : 'The fix'), h(3, 'What Claude did'), changeBox(item(f).change, item(f).runs)),
         f.now ? el('div', {class: 'pair'}, el('div', {class: 'card'}, eye('Today'), h(3, 'What can happen now'), flow(f.now, 'now')), el('div', {class: 'dark'}, eye('Afterwards'), h(3, 'After the fix'), flow(f.after, 'after'))) : ''),
       panel(f),
       el('div', {class: 'rest'}, el('div', {class: 'card'}, el('div', {class: 'facts'}, el('div', {}, eye('Why it matters'), el('p', {}, f.why)), el('div', {}, eye('Suggested fix'), el('p', {}, f.action)))),
+        f.choice && el('div', {class: 'card', style: 'margin-top:16px'}, eye('To decide first'), h(3, f.choice.question), el('ul', {class: 'does'}, f.choice.options.map((o, i) => el('li', {}, el('b', {}, o.label + (i === f.choice.recommended ? ' (suggested)' : '') + ': '), o.effect)))),
         el('div', {class: 'acc'}, el('details', {}, el('summary', {}, 'Evidence in the code'), f.evidence.map(evidence), (f.absent || []).map(a => el('p', {}, 'Searched for and not found: ' + a.what))),
           place && el('details', {}, el('summary', {}, 'Where it is'), el('div', {class: 'where'}, el('ul', {class: 'in'}, users.map(s => el('li', {}, s.name + ' →'))), el('strong', {}, place.name), el('ul', {}, used.map(s => el('li', {}, '→ ' + s.name))))))))];
 }
@@ -469,9 +492,9 @@ const fails = () => error && el('p', {class: 'err', role: 'alert'}, error);
 // A text box that keeps what was typed while the page redraws.
 function field(key, name, text, first, then = () => {}) {
   const d = drafted(key); d[name] ??= first || '';
-  const box = el('textarea', {id: name, on: e => { d[name] = e.target.value; save(); then(); }});
+  const id = key + ' ' + name, box = el('textarea', {id, on: e => { d[name] = e.target.value; save(); then(); }});
   box.value = d[name];
-  return el('div', {}, el('label', {for: name}, text), box);
+  return el('div', {}, el('label', {for: id}, text), box);
 }
 function observeView() {
   const o = data.observe;
@@ -494,7 +517,7 @@ function callBox(c, lacks) {
   const out = el('section', {class: 'work'}, el('div', {class: 'rest'}, el('div', {class: 'card'}, eye('What is recorded'), h(2, c.name), el('p', {}, el('code', {}, `${c.file}:${c.line}`)),
       Object.entries(FIELDS).map(([k, name]) => { const x = c.fields[k]; return el('details', {}, el('summary', {}, el('span', {class: 'has ' + x.state, 'aria-hidden': 'true'}, HAS[x.state][0]), `${name}: ${HAS[x.state][1]}`),
         x.note && el('p', {}, x.note), x.file ? [el('p', {}, el('code', {}, `${x.file}:${x.line}`)), el('pre', {}, x.quote)] : el('p', {}, 'Nothing in the code keeps it.')); }))),
-    el('aside', {class: 'side stack', style: 'grid-row:1/3'},
+    !building() && !evaluating() ? el('aside', {class: 'card side'}, eye('Recording'), h(3, lacks.length ? `${lacks.length} of 8 not fully recorded` : 'Everything is recorded'), el('p', {}, 'The audit only shows this. To record what is missing, and to build a dataset and an eval for this call, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code.')) : building() ? el('aside', {class: 'card side'}, eye('In the plan'), h(3, data.plan.calls.includes(c.id) ? 'This call is part of your plan' : 'This call is not in your plan'), el('p', {}, 'The plan adds what is missing here, and builds its dataset and its eval.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))) : el('aside', {class: 'side stack', style: 'grid-row:1/3'},
       el('div', {class: 'card'}, eye('Review'), f ? [h(3, 'Its answers are under review'), main('Go to the review', () => go({tab: 'review', id: c.id}))]
         : [h(3, 'Read its answers and build an eval'), el('p', {}, 'Say first what a good answer is. You will judge every case by it.'), field(key, 'good', 'A good answer', '', set),
           el('label', {class: 'check', style: 'margin-top:12px'}, users, 'It has no users yet, so invent the questions'), el('div', {class: 'do'}, start)], fails()),
@@ -512,7 +535,7 @@ function pickFeature(tab, title, rest) {
   const all = data.features || [];
   if (!all.length) return [el('section', {class: 'dark glow'}, eye(title), h(1, 'First pick ', dim('an AI feature')), el('p', {}, rest), data.observe ? main('Open Observe', () => go({tab: 'observe'})) : '')];
   const f = feature(where.id) || all[0];
-  return {f, chips: all.length > 1 && el('div', {class: 'chips', role: 'group', 'aria-label': 'Feature', style: 'margin-bottom:16px'}, all.map(x => el('button', {'aria-pressed': String(x === f), on: () => go({tab, id: x.id})}, x.name)))};
+  return {f, chips: all.length > 1 && !building() && el('div', {class: 'chips', role: 'group', 'aria-label': 'Feature', style: 'margin-bottom:16px'}, all.map(x => el('button', {'aria-pressed': String(x === f), on: () => go({tab, id: x.id})}, x.name)))};
 }
 function reviewView() {
   const got = pickFeature('review', 'Review', 'You read its recorded answers one at a time and say if they are good. The ones you approve become the examples of an eval.');
@@ -586,7 +609,7 @@ function evalsView() {
   const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20;
   const act = (act, more = {}) => send({feature: f.id, act, ...more});
   const grade = run && Object.values(run.grader).reduce((a, x) => [a[0] + x.agree, a[1] + x.total], [0, 0]);
-  const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
+  const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : building() && !f.command ? main('The plan builds this eval', () => go({tab: 'plan'})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
   const bar = (name, title, text) => { const s = run.scores?.[name]; return s && el('div', {class: 'dark'}, eye(title), el('p', {class: 'score'}, `${s.passed} of ${s.total}`, el('small', {}, 'passed')),
     el('div', {class: 'range', role: 'img', 'aria-label': `Likely between ${percent(s.low)} and ${percent(s.high)}`}, el('span', {style: `left:${s.low * 100}%;width:${(s.high - s.low) * 100}%`}), el('b', {style: `left:${s.passed / s.total * 100}%`})), el('p', {}, `Likely ${percent(s.low)} to ${percent(s.high)}. `, s.total < 20 && 'Too few examples to trust. ', text)); };
   return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye('Evals'), h(1, f.name), el('p', {}, f.examples.test ? `${f.examples.test} test examples approved by you${few ? '. Aim for at least 20 before trusting a score' : ''}.` : 'No test examples yet. Approve some in Review first.'),
@@ -599,17 +622,21 @@ function evalsView() {
       run.disagree.length > 0 && [el('details', {}, el('summary', {}, 'Where it disagrees'), run.disagree.map(x => el('p', {class: 'case'}, x.input))), !work && el('div', {class: 'do'}, el('button', {on: () => act('grader').then(() => error || go({id: 'grader-' + f.id}))}, 'Have the grader corrected'))]),
     run && run.scores && el('section', {}, eye('Misses'), h(2, run.results.length ? `${run.results.length} answers failed` : 'Every answer passed'), run.results.length > 0 && el('div', {class: 'acc'}, run.results.map(x => { const p = problem('miss-' + x.id); return el('details', {}, el('summary', {}, el('span', {class: 'tag ' + (x.pool === 'failure' ? 'high' : 'medium')}, PLACE[x.pool]), x.input.slice(0, 110)),
         el('p', {}, el('b', {}, 'Expected: '), x.expected), el('p', {class: 'case'}, el('b', {}, 'Got: '), x.output), x.reason && el('p', {}, el('b', {}, 'Why it failed: '), x.reason),
-        el('div', {class: 'do', style: 'margin-bottom:14px'}, p ? el('button', {on: () => go({id: p.id})}, `Open problem ${p.number}`) : [el('button', {on: () => act('miss', {case: x.id}).then(() => error || go({id: 'miss-' + x.id}))}, 'Fix this one'), el('p', {class: 'soft', style: 'margin:0;flex:1 1 200px'}, 'Claude will read this case. It moves from the test to the tuning examples, because it cannot measure its own fix.')])); }))),
+        el('div', {class: 'do', style: 'margin-bottom:14px'}, p ? el('button', {on: () => go({id: p.id})}, `Open problem ${p.number}`) : [el('button', {on: () => act('miss', {case: x.id}).then(() => error || go({id: 'miss-' + x.id}))}, 'Add to the improvement report'), el('p', {class: 'soft', style: 'margin:0;flex:1 1 200px'}, 'It moves from the test to the tuning examples: whoever fixes it reads it, so it cannot measure that fix.')])); }))),
     f.history.length > 1 && el('section', {}, eye('History'), h(2, 'Earlier runs'), el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Run', 'Normal use', 'Known failures'].map(x => el('th', {scope: 'col'}, x)))), el('tbody', {}, f.history.map((r, i) => el('tr', {}, el('td', {}, i + 1), el('td', {'data-l': 'Run'}, r.label), ['normal', 'failure'].map((k, j) => el('td', {'data-l': ['Normal use', 'Known failures'][j]}, r.scores?.[k] ? `${r.scores[k].passed} of ${r.scores[k].total}` : 'not scored')))).reverse()))),
       el('p', {class: 'soft', style: 'margin-top:10px'}, 'When the ranges of two runs overlap widely, the difference may be chance.'))];
 }
 
 /* ---- the frame ---- */
-const TABS = {observe: ['Observe', observeView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+const TABS = {report: ['Report', () => [plainBar(), ...reportView()]], observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+// Answers are judged and scored here only for the evaluate skill, or if that was begun before.
+const evaluating = () => data.state.mode !== 'audit' || (data.features || []).length > 0;
+const plainBar = () => canAsk() && el('div', {class: 'auditbar'}, auditLine());
 function tabs() {
-  const show = data.state.phase !== 'map' && (data.observe || (data.features || []).length > 0), left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
+  if (building()) return planTabs();
+  const show = !data.state.asked && data.state.phase !== 'map', left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
   $('tabs').hidden = !show;
-  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).map(([k, [name]]) => [k, name])].map(([k, name]) =>
+  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => k === 'report' ? data.report : evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
     el('button', {'aria-current': (where.tab || '') === k && 'page', on: () => go(k ? {tab: k} : {})}, name, k === 'review' && left > 0 && el('i', {'aria-label': 'needs you'}, '●'))));
 }
 function go(to, back) {
@@ -627,32 +654,58 @@ async function send(answer) {
   } catch { error = 'Your answer was not sent. Is Claude Code still running?'; }
   busy = false; version = ''; await poll();
 }
+const spinner = (more = '') => el('span', {class: 'spin ' + more, 'aria-hidden': 'true'});
+const ago = since => { const m = Math.floor((Date.now() / 1000 - since) / 60); return m < 1 ? 'just started' : m < 90 ? `for ${m} min` : `for ${Math.round(m / 60)} hours`; };
+const HEADS = {busy: 'Claude is working', you: 'Your turn', lost: 'Claude is silent', '': ''}, SILENT = 10 * 60;
+const TABICON = {you: '<circle cx="8" cy="8" r="7" fill="%23c4410e"/>', busy: '<circle cx="8" cy="8" r="5.5" fill="none" stroke="%231d6b4a" stroke-width="3.5" stroke-dasharray="25 10"/>', lost: '<circle cx="8" cy="8" r="5.5" fill="none" stroke="%23c4410e" stroke-width="2"/>', '': '<circle cx="8" cy="8" r="5" fill="%2387948a"/>'};
+let turnKey = '';
+// Who has the next move, in the band under the title: how it looks, what it says, where it leads, and since when.
+function whoseTurn() {
+  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0], work = (data.features || []).find(f => f.state === 'collecting' || f.suggest || f.evaluate);
+  if (state.asked) return quiet > 12 && !state.asked.taken ? ['lost', 'It is not listening. Write "continue the audit" in Claude Code, and the audit starts.'] : ['busy', 'starting the audit', null, state.asked.since];
+  if (state.phase === 'none') return ['you', 'start the audit', {tab: 'audit'}];
+  if (state.phase === 'map') return state.waiting ? ['you', 'check the map of your software', building() && {tab: 'audit'}] : ['busy', state.message || 'reading your code', null, state.begun];
+  if (building() && !turn.length) return planStatus();
+  if (turn.length) return ['you', turn.length === 1 ? `problem ${turn[0].number}: ${STATE[item(turn[0]).state][0].toLowerCase()}` : `problems ${turn.map(f => f.number).join(', ')}`, turn.find(f => f.id !== where.id)];
+  if ((data.features || []).some(f => ['script', 'stuck'].includes(f.state))) return ['you', 'see Review'];
+  if (first) return ['busy', `problem ${first.number}: ${state.message || STATE[item(first).state][0].replace('Claude is ', '').toLowerCase()}`, null, item(first).since];
+  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.suggest ? 'judging the cases' : 'running the eval'];
+  if (state.finish) return ['busy', 'writing the summary'];
+  if (quiet > 12 && state.phase !== 'done') return ['lost', 'It is not waiting for your choices. Write "continue the audit" in Claude Code.'];
+  if (where.tab === 'review' && (feature(where.id) || data.features[0])?.now) return ['', 'Judge one answer at a time'];
+  return ['', state.phase === 'done' ? 'The audit is finished' : evaluating() ? 'Pick an AI call on Observe' : 'The audit is ready to read'];
+}
 function status() {
-  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0];
-  let kind = '', text = '', to = null;
-  if (state.phase === 'map') { kind = state.waiting ? 'you' : 'busy'; text = state.waiting ? 'Your turn: check the map' : 'Claude is working: ' + (state.message || 'one moment'); }
-  else if (turn.length) { kind = 'you'; to = turn.find(f => f.id !== where.id); text = turn.length === 1 ? `Your turn on problem ${turn[0].number}: ${STATE[item(turn[0]).state][0].toLowerCase()}` : `Your turn on problems ${turn.map(f => f.number).join(', ')}`; }
-  else if ((data.features || []).some(f => ['script', 'stuck'].includes(f.state))) { kind = 'you'; text = 'Your turn in Review'; }
-  else if (first) { kind = 'busy'; text = `Problem ${first.number}: ${STATE[item(first).state][0]}`; }
-  else if ((data.features || []).some(f => f.state === 'collecting' || f.suggest || f.evaluate)) { kind = 'busy'; const f = data.features.find(f => f.state === 'collecting' || f.suggest || f.evaluate); text = f.state === 'collecting' ? 'Claude is writing the export script' : f.suggest ? 'Claude is judging the cases' : 'Claude is running the eval'; }
-  else if (state.finish) { kind = 'busy'; text = 'Claude is writing the summary'; }
-  else if (quiet > 12) text = 'Claude is not waiting for your choices. Write "continue the audit" in Claude Code.';
-  else if (where.tab === 'review' && (feature(where.id) || data.features[0])?.now) text = 'Judge one answer at a time';
-  else text = state.phase === 'done' ? 'Finished. You can still pick a problem.' : 'Pick a problem to solve';
-  $('status').className = 'status ' + kind;
-  if ($('statustext').textContent !== text) $('statustext').textContent = text;
-  $('jump').replaceChildren(...(to ? [main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));
-  document.title = (kind === 'you' ? '● Your turn: ' : '') + data.repo + ' audit';
+  let [kind, text, to, since] = whoseTurn(), head = HEADS[kind];
+  const go_on = building() && data.plan.phase !== 'before' ? 'continue the plan' : 'continue the audit', still = Date.now() / 1000 - data.seen;
+  // A page cannot see Claude, only its signs. After a long silence it must not go on saying that Claude works.
+  if (kind === 'busy' && !data.listening && still > SILENT) { kind = 'lost'; head = `No sign from Claude for ${Math.floor(still / 60)} min`; text = `It may still be busy with: ${text}. If nothing moves, write "${go_on}" in Claude Code.`; since = 0; }
+  if (kind === 'you' && quiet > 12) text += `. Claude Code is not listening now: write "${go_on}" there afterwards`;
+  if (to && to.tab && (to.tab === where.tab || to.tab === place() || place() === 'data' && to.id && to.id === where.id || place() === 'audit' && to.tab === 'plan')) to = null;
+  const time = kind === 'busy' && since ? ago(since) : '', key = JSON.stringify([kind, head, text, to && [to.tab, to.id, to.step]]);
+  if ($('turntime').textContent !== time) $('turntime').textContent = time;
+  if (key === turnKey) return;
+  turnKey = key;
+  document.body.classList.toggle('silent', kind === 'lost'); // nothing turns while nobody knows whether Claude works
+  $('turn').className = 'turn ' + kind; $('turnhead').textContent = head; $('statustext').textContent = text;
+  $('sign').replaceChildren(...(kind === 'busy' ? [spinner()] : [])); $('sign').hidden = !kind;
+  $('jump').replaceChildren(...(to ? [to.tab ? main('Go there', () => go(to)) : main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));
+  document.title = `${{you: '● ', busy: '◌ '}[kind] || ''}evals-audit · ${data.repo}${{you: ' · your turn', busy: ' · Claude is working'}[kind] || ''}`;
+  $('icon').href = `data:image/svg+xml,<svg xmlns="${NS}" viewBox="0 0 16 16">${TABICON[kind]}</svg>`;
 }
 function draw() {
   if (!data) return;
   $('repo').textContent = data.repo;
   const f = where.id && problem(where.id), typing = document.activeElement?.tagName === 'TEXTAREA' && [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
-  const body = data.state.phase === 'map' ? checkMap() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : homeView();
-  const open = new Map([...document.querySelectorAll('main details > summary')].map(s => [s.textContent, s.parentNode.open]));
+  const body = building() ? planBody() : noAudit() || (where.tab === 'again' ? againView() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : [plainBar(), ...homeView()]);
+  // Parts that were unfolded stay so. Several can have the same words, so their order counts too.
+  const folds = () => { const n = {}; return [...document.querySelectorAll('main details > summary')].map(s => [s.textContent + (n[s.textContent] = (n[s.textContent] || 0) + 1), s.parentNode]); };
+  const open = new Map(folds().map(([k, d]) => [k, d.open])), column = $('plan').scrollTop;
   const side = document.querySelector('main .scroll')?.scrollLeft || 0;
   $('main').replaceChildren(...body.flat(9).filter(Boolean));
-  document.querySelectorAll('main details > summary').forEach(s => { if (open.has(s.textContent)) s.parentNode.open = open.get(s.textContent); });
+  folds().forEach(([k, d]) => { if (open.has(k)) d.open = open.get(k); });
+  document.body.classList.toggle('building', building()); $('plan').hidden = !building();
+  if (building()) { $('plan').replaceChildren(...planColumn().flat(9).filter(Boolean)); $('plan').scrollTop = column; }
   if (side) document.querySelector('main .scroll')?.scrollTo(side, 0);
   if (typing && $(typing[0])) { $(typing[0]).focus({preventScroll: true}); $(typing[0]).setSelectionRange(typing[1], typing[2]); }
   tabs(); status();
@@ -665,18 +718,17 @@ async function poll() {
     if (lost > 3) version = '';
     lost = 0;
     // Claude is away between two commands all the time; only a longer silence is worth a word.
-    const before = quiet; quiet = got.data.listening || got.data.state.phase === 'map' ? 0 : quiet + 1;
-    if (got.version === version) { if (quiet === 13 || (before > 12 && !quiet)) status(); return; }
+    quiet = got.data.listening || got.data.state.phase === 'map' ? 0 : quiet + 1;
+    if (got.version === version) { status(); return; }
     version = got.version; data = got.data;
     draw();
   } catch (e) {
     if (e === 403) lost = 4; else lost++;
-    if (lost > 3) { $('status').className = 'status'; $('statustext').textContent = 'The guide is closed. Ask Claude Code to open it again.'; }
+    if (lost > 3) { turnKey = ''; $('turn').className = 'turn lost'; $('sign').replaceChildren(); $('turnhead').textContent = 'This page is closed'; $('statustext').textContent = 'Ask Claude Code to open it again.'; $('turntime').textContent = ''; $('jump').replaceChildren(); }
   }
 }
 try { draft = JSON.parse(sessionStorage.getItem('draft' + KEY)) || {}; } catch {}
 poll(); setInterval(poll, 1500);
-}
 </script>
 </body>
 </html>

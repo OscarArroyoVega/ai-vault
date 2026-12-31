@@ -2,8 +2,10 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -73,7 +75,11 @@ def repo(tmp_path):
 def page(repo):
     result = guide("open", repo, "--new", "--no-browser")
     assert result.returncode == 0, result.stderr
-    return Page(result.stdout.split()[-1])
+    return Page(address(result))
+
+
+def address(opened):
+    return next(word for word in opened.stdout.split() if word.startswith("http://127.0.0.1:"))
 
 
 @pytest.fixture
@@ -98,6 +104,17 @@ def plan(repo, finding, files=("pay.py",)):
     return guide("plan", repo, "--finding", finding)
 
 
+def ask_for_tracing(repo, page, *calls):
+    """In the evaluate skill, the person can ask for work: here, to record what is missing for some AI calls."""
+    assert guide("open", repo, "--evaluate", "--no-browser").returncode == 0
+    fields = {f: {"state": "missing"} for f in ("input", "output", "model", "version", "cost", "time", "error", "request_id")}
+    (repo / ".repo-audit/observe.json").write_text(json.dumps({"summary": "s", "calls": [
+        {"id": c, "name": c, "system": "pay", "file": "pay.py", "line": 1, "quote": "def refund(total):", "fields": fields} for c in ("a", "b")]}))
+    assert guide("observe", repo).returncode == 0
+    for call, note in calls:
+        assert page.answer(observe=call, note=note)[0] == 200
+
+
 def commit(repo, name, text):
     (repo / name).write_text(text)
     git(repo, "add", name)
@@ -105,79 +122,88 @@ def commit(repo, name, text):
     return git(repo, "rev-parse", "HEAD")
 
 
-def test_each_problem_is_solved_on_its_own(repo, problems):
+def test_the_audit_only_reads(repo, problems):
     page = problems
-    page.act("one", "fix")
-    page.act("two", "fix", option="B", note="careful")
-    assert job(repo) == {"do": "plan", "finding": "one", "note": ""}  # in the order they were picked
-    assert plan(repo, "one").returncode == 0
-    assert job(repo) == {"do": "plan", "finding": "two", "note": "careful", "option": "B"}
-    assert plan(repo, "two").returncode == 0
+    assert page.answer(finding="one", act="fix")[0] == 400
+    assert "only reads" in page.answer(observe="a")[1]["error"]
+    assert "only reads" in page.answer(feature="a", act="start", good="g")[1]["error"]
+    page.act("one", "no", note="fine")
+    assert "First" not in page.data()["improve"]["text"] and "the owner said: fine" in (repo / ".repo-audit/report.md").read_text()
+    page.act("one", "back")
+    assert page.item("one") == {"state": "open", "note": "", "since": page.item("one")["since"]}
+    assert job(repo) == 3
+
+
+def test_what_was_asked_for_is_planned_approved_and_reviewed(repo, problems):
+    page, one, two = problems, "record-a", "record-b"
+    ask_for_tracing(repo, page, ("a", ""), ("b", "careful"))
+    assert job(repo) == {"do": "plan", "finding": one, "note": ""}  # in the order they were picked
+    assert plan(repo, one).returncode == 0
+    assert job(repo) == {"do": "plan", "finding": two, "note": "careful"}
+    assert plan(repo, two).returncode == 0
     assert job(repo) == 3  # both plans wait for the person
 
-    page.act("two", "approve")
-    failed = guide("run", repo, "--finding", "two", "--label", "before", "--should-fail", "--", sys.executable, "-c", "print('boom'); raise SystemExit(4)")
+    page.act(two, "approve")
+    failed = guide("run", repo, "--finding", two, "--label", "before", "--should-fail", "--", sys.executable, "-c", "print('boom'); raise SystemExit(4)")
     assert failed.returncode == 4
-    guide("run", repo, "--finding", "two", "--label", "after", "--", sys.executable, "-c", "")
+    guide("run", repo, "--finding", two, "--label", "after", "--", sys.executable, "-c", "")
     sha = commit(repo, "pay.py", "def refund(total):\n    return total\n")
-    assert guide("change", repo, "--finding", "two", "--commit", sha, "--summary", "s").returncode == 0
-    item = page.item("two")
-    assert item["state"] == "review" and page.item("one")["state"] == "approve"
+    assert guide("change", repo, "--finding", two, "--commit", sha, "--summary", "s").returncode == 0
+    item = page.item(two)
+    assert item["state"] == "review" and page.item(one)["state"] == "approve"
     assert "+    return total" in item["change"]["diff"] and item["change"]["unplanned"] == []
     assert (item["runs"][0]["code"], item["runs"][0]["output"].strip()) == (4, "boom")
 
-    page.act("two", "redo", note="also log it")
+    page.act(two, "redo", note="also log it")
     assert job(repo)["commit"] == sha and job(repo)["note"] == "also log it"
-    assert [r["label"] for r in page.item("two")["runs"]] == ["before"]  # the result of the old version is gone
+    assert [r["label"] for r in page.item(two)["runs"]] == ["before"]  # the result of the old version is gone
     sha = commit(repo, "other.py", "x = 1\n")
-    guide("change", repo, "--finding", "two", "--commit", sha)
-    assert page.item("two")["change"]["unplanned"] == ["other.py"]
-    page.act("two", "keep")
-    assert page.item("two")["state"] == "solved"
-    assert page.answer(finding="two", act="redo", note="")[0] == 400  # it can be reopened, with a reason
+    guide("change", repo, "--finding", two, "--commit", sha)
+    assert page.item(two)["change"]["unplanned"] == ["other.py"]
+    page.act(two, "keep")
+    assert page.item(two)["state"] == "solved"
+    assert page.answer(finding=two, act="redo", note="")[0] == 400  # it can be reopened, with a reason
 
     assert page.answer(finish=True)[0] == 200
     assert job(repo) == {"do": "finish"}
     guide("done", repo, "bye")
     assert page.data()["state"]["phase"] == "done" and job(repo) == 3
-    page.act("one", "approve")  # a finished audit can be taken up again
+    page.act(one, "approve")  # finished work can be taken up again
     assert job(repo)["do"] == "fix"
     assert git(repo, "status", "--short") == ""
 
 
 def test_undo_and_questions(repo, problems):
-    page = problems
-    page.act("one", "fix")
-    assert guide("stuck", repo, "Which one?", "--finding", "one").returncode == 0
-    assert page.item("one")["question"] == "Which one?" and job(repo) == 3
-    page.act("one", "reply", note="the first")
-    assert job(repo) == {"do": "plan", "finding": "one", "note": "the first", "question": "Which one?"}
-    plan(repo, "one")
-    page.act("one", "approve")
-    guide("change", repo, "--finding", "one", "--commit", commit(repo, "pay.py", "x = 1\n"))
-    page.act("one", "undo")
+    page, one = problems, "record-a"
+    ask_for_tracing(repo, page, ("a", ""))
+    assert guide("stuck", repo, "Which one?", "--finding", one).returncode == 0
+    assert page.item(one)["question"] == "Which one?" and job(repo) == 3
+    page.act(one, "reply", note="the first")
+    assert job(repo) == {"do": "plan", "finding": one, "note": "the first", "question": "Which one?"}
+    plan(repo, one)
+    page.act(one, "approve")
+    guide("change", repo, "--finding", one, "--commit", commit(repo, "pay.py", "x = 1\n"))
+    page.act(one, "undo")
     assert job(repo)["do"] == "undo"
-    assert guide("undone", repo, "--finding", "one").returncode == 0
-    assert page.item("one")["state"] == "open"
-    page.act("one", "fix")
+    assert guide("undone", repo, "--finding", one).returncode == 0
+    assert page.item(one)["state"] == "open"
+    page.act(one, "fix")
     assert set(job(repo)) == {"do", "finding", "note"}  # nothing is left of the first attempt
 
 
-def test_nothing_is_fixed_without_an_approved_plan(repo, problems):
+def test_nothing_is_changed_without_an_approved_plan(repo, problems):
+    ask_for_tracing(repo, problems, ("a", ""))
     sha = git(repo, "rev-parse", "HEAD")
-    for _ in range(2):  # before it is picked, and while it is being planned
-        assert guide("change", repo, "--finding", "one", "--commit", sha).returncode == 2
-        assert guide("run", repo, "--finding", "one", "--label", "x", "--", "true").returncode == 2
-        if problems.item("one")["state"] == "open":
-            assert plan(repo, "one").returncode == 2
-            problems.act("one", "fix")
-    (repo / ".repo-audit/plans/one.json").write_text('{"change": "c"}')
-    assert "lacks files, check" in guide("plan", repo, "--finding", "one").stderr
+    for name in ("one", "record-a"):  # what the audit found, and work that is still being planned
+        assert guide("change", repo, "--finding", name, "--commit", sha).returncode == 2
+        assert guide("run", repo, "--finding", name, "--label", "x", "--", "true").returncode == 2
+    assert plan(repo, "one").returncode == 2
+    (repo / ".repo-audit/plans/record-a.json").write_text('{"change": "c"}')
+    assert "lacks files, check" in guide("plan", repo, "--finding", "record-a").stderr
 
 
 def test_what_is_not_a_problem_is_handed_to_the_next_audit(repo, problems):
     problems.act("one", "no", note="fine")
-    problems.act("two", "later")
     guide("open", repo, "--new", "--no-browser")
     rejected = json.loads((repo / ".repo-audit/guide/rejected.json").read_text())
     assert rejected == [{"id": "one", "title": "First", "note": "fine"}]
@@ -209,7 +235,7 @@ def test_the_page_uses_only_what_the_plugin_ships(page):
 
 def test_the_map_is_asked_once_until_it_is_answered(repo, page):
     assert page.answer(ok=True)[0] == 400  # nothing is being asked
-    assert page.answer(finding="one", act="later")[0] == 400  # no problems yet
+    assert page.answer(finding="one", act="no", note="x")[0] == 400  # no problems yet
     for _ in range(2):
         assert guide("ask", repo, "map", "--wait", 0).returncode == 3
     assert page.data()["state"]["ask"] == 1
@@ -224,14 +250,13 @@ def test_the_map_is_asked_once_until_it_is_answered(repo, page):
 
 
 def test_answers_that_do_not_fit_are_refused(repo, problems):
-    for wrong in ({"finding": "x", "act": "fix"}, {"finding": "one", "act": "keep"}, {"finding": "one", "act": "no", "note": " "},
-                  {"finding": "two", "act": "fix"}, {"finding": "two", "act": "fix", "option": "C"},
-                  {"finding": "one", "act": "fix", "seen": "review"}, {}):
+    for wrong in ({"finding": "x", "act": "no", "note": "n"}, {"finding": "one", "act": "keep"}, {"finding": "one", "act": "no", "note": " "},
+                  {"finding": "one", "act": "back"}, {"finding": "one", "act": "no", "note": "n", "seen": "review"}, {}):
         assert problems.answer(**wrong)[0] == 400, wrong
     assert problems.call("answer", [])[0] == 400
     assert {i["state"] for i in problems.data()["items"].values()} == {"open"}
-    assert guide("answer", repo, '{"finding": "one", "act": "later"}').returncode == 0  # said in the chat
-    assert problems.item("one")["state"] == "later"
+    assert guide("answer", repo, '{"finding": "one", "act": "no", "note": "n"}').returncode == 0  # said in the chat
+    assert problems.item("one")["state"] == "no"
     assert "has begun" in guide("problems", repo).stderr
 
 
@@ -279,3 +304,60 @@ def test_a_search_in_no_files_proves_nothing(repo):
     path.write_text(json.dumps(data))
     result = subprocess.run([sys.executable, GUIDE.with_name("check_findings.py"), path, "--repo", repo], capture_output=True, text=True)
     assert result.returncode == 1 and "proves nothing" in result.stdout
+
+
+BUG = {"id": "rounds", "area": "bug", "severity": "high", "title": "Half is always paid", "why": "People get too little.", "action": "Read the policy.",
+       "evidence": [{"file": "pay.py", "line": 2, "quote": "return total * 0.5"}],
+       "choice": {"question": "Pay a used order?", "recommended": 1, "options": [{"label": "Yes", "effect": "x"}, {"label": "No", "effect": "y"}]}}
+
+
+def add_bug(repo, **more):
+    path = repo / ".repo-audit/findings.json"
+    data = json.loads(path.read_text())
+    data["findings"].append(BUG | more)
+    path.write_text(json.dumps(data))
+
+
+def test_bugs_go_to_the_improvement_report_and_gaps_to_the_audit(repo, page):
+    add_bug(repo)
+    guide("ask", repo, "map", "--wait", 0)
+    page.answer(ok=True)
+    assert guide("problems", repo).returncode == 0
+    audit, better = ((repo / f".repo-audit/{name}.md").read_text(encoding="utf-8") for name in ("report", "improve"))
+    assert "Half is always paid (bug, high)" in audit and "People get too little" not in audit and "Do this:** do" in audit
+    for part in ("### 2. Half is always paid", "**What happens:** People get too little.", "- No (suggested): y", "`pay.py:2`", "Found by the audit"):
+        assert part in better, part
+    assert "Second" not in better  # a gap in the tests
+    data = page.data()
+    assert {f["id"]: f["app"] for f in data["findings"]} == {"one": False, "two": False, "rounds": True}
+    assert data["improve"]["each"]["rounds"] in data["improve"]["text"] and list(data["improve"]["each"]) == ["rounds"]
+
+
+def test_a_page_of_an_older_version_is_replaced(repo, page):
+    assert address(guide("open", repo, "--no-browser")).startswith(page.base)  # the same version keeps running
+
+    class Old(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"data": {"plan": null}}')
+
+    old = ThreadingHTTPServer(("127.0.0.1", 0), Old)
+    threading.Thread(target=old.serve_forever, daemon=True).start()
+    path = repo / ".repo-audit/guide/server.json"
+    path.write_text(json.dumps({"port": old.server_port, "key": "k", "pid": 0}))
+    new = address(guide("open", repo, "--no-browser"))
+    old.shutdown()
+    assert f":{old.server_port}/" not in new and Page(new).data()["page"]
+
+
+def test_a_bug_seen_without_a_plan_is_added_too(repo, problems):
+    guide("open", repo, "--evaluate", "--no-browser")
+    (repo / ".repo-audit/implement").mkdir(exist_ok=True)
+    (repo / ".repo-audit/implement/found.json").write_text(json.dumps([BUG]))
+    added = subprocess.run([sys.executable, GUIDE.parent / "implement.py", "found", repo], capture_output=True, text=True)
+    assert added.returncode == 0, added.stderr
+    assert "Found while working on the evals" in (repo / ".repo-audit/improve.md").read_text() and problems.data()["plan"] is None

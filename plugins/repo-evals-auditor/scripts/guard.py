@@ -26,13 +26,13 @@ def deny(reason: str) -> None:
 def main() -> None:
     event = json.load(sys.stdin)
     tool_input = event.get("tool_input", {})
-    if event.get("tool_name") in ("Read", "Grep", "Glob", "Bash"):
+    if event.get("tool_name") in ("Read", "Grep", "Glob", "Bash", "PowerShell"):
         # Catches the plain ways to open recorded answers; it cannot catch every shell command.
         asked = " ".join(str(tool_input.get(k) or "") for k in ("file_path", "path", "glob", "pattern", "command")).replace("\\", "/")
         if found := PRIVATE.search(asked):
             root = next((p for p in (Path(event.get("cwd", ".")), Path(event.get("cwd", ".")) / asked.split("/.repo-audit/")[0].split()[-1]) if (p / ".repo-audit").is_dir()), None)
             info = root / ".repo-audit/cases" / (found[3] or "") / "feature.json" if root else None
-            if not (info and info.is_file() and json.loads(info.read_text()).get("suggest")):
+            if not (info and info.is_file() and json.loads(info.read_text(encoding="utf-8")).get("suggest")):
                 deny("These are recorded answers of real people. Claude reads them only after the person asks for suggestions on the page.")
         return
     name = tool_input.get("file_path") or tool_input.get("notebook_path")
