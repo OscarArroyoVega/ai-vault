@@ -40,7 +40,7 @@ import sys
 from pathlib import Path
 
 from cases import Bad
-from guide import HERE, NO_ANSWER, Guide, next_job, open_page, run_command
+from guide import HERE, NO_ANSWER, Guide, next_job, open_site, run_command
 from store import read, utf8
 
 
@@ -48,29 +48,12 @@ def begin(guide: Guide, browser: bool) -> int:
     """Open the site: on an audit that is finished and whose evidence holds, or on the button that asks for one."""
     if (guide.audit / "ACTIVE").is_file():
         raise Bad("the read-only audit is still running here. Finish it first, or run audit_session.py finish if it was interrupted")
-    if not guide.file("problems").is_file():
-        found, state = guide.audit / "findings.json", read(guide.file("state"), {})
-        # Findings from before the last start belong to an older audit, and the new one was never finished.
-        if not found.is_file() or state.get("phase") == "none" or found.stat().st_mtime < state.get("begun", 0):
-            with guide.locked():
-                guide.idle()
-                guide.plan.start()
-            code = open_page(guide, False, browser)
-            print("There is no audit here yet. The person starts it on the Audit tab: run 'next' and wait for the job 'audit'.")
-            return code
-        if not state:
-            guide.reset()
-        guide.show_problems()
-    if not guide.file("observe").is_file() and (guide.audit / "observe.json").is_file():
-        guide.show_observe()
-    with guide.locked():
-        guide.plan.start()
-    code = open_page(guide, False, browser)
-    if not guide.file("observe").is_file():
-        print("Nobody checked yet what each AI call records. Do that first: step 1.5 of the audit skill.")
+    if not open_site(guide, browser):
+        print("There is no audit here yet. The person starts it on the Audit tab: run 'next' and wait for the job 'audit'.")
+        return 0
     if (data := guide.plan.data)["plan"] and data["phase"] in ("approve", "work") and not data.get("diagram"):
         print("This plan has no diagrams yet. The person can ask for them on the page.")
-    return code
+    return 0
 
 
 def take_found(guide: Guide, path: str) -> None:
@@ -117,7 +100,7 @@ def main() -> int:
             return begin(guide, not args.no_browser)
         if args.action == "next":
             plan.need()
-            return next_job(guide, args.wait, plan.hand_out)
+            return next_job(guide, args.wait, ahead=True)
         if args.action == "job":
             plan.need()
             if not (job := guide.job()):

@@ -12,7 +12,7 @@ SCRIPTS = __import__("pathlib").Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from cases import Bad  # noqa: E402
 from diagram import faults  # noqa: E402
-from guide import Guide  # noqa: E402
+from guide import Guide, open_audit  # noqa: E402
 from plan import of_app  # noqa: E402
 
 FIELDS = ("input", "output", "model", "version", "cost", "time", "error", "request_id")
@@ -698,7 +698,6 @@ def test_the_first_audit_is_started_on_the_page(empty):
     seen = empty.guide.bundle()
     assert empty.plan.data["phase"] == "audit" and empty.job() == "questions" and not seen["state"].get("asked")
     assert seen["report"].startswith("# Repository audit") and abs(seen["audited"] - time.time()) < 60
-    assert "implement.py next" in __import__("test_guide").guide("problems", empty.repo).stdout
 
 
 def test_a_new_audit_keeps_the_earlier_reports(work):
@@ -737,20 +736,72 @@ def test_no_audit_while_claude_works_on_files(started):
     assert started.job() == "audit"
 
 
-def test_a_plain_audit_makes_no_plan(repo):  # noqa: F811
+def test_the_audit_skill_opens_the_same_site(repo):  # noqa: F811
+    findings, opened = repo / ".repo-audit/findings.json", lambda *more: guide("open", repo, "--no-browser", *more).stdout
+    kept, own = findings.read_text(), Guide(repo)
+    findings.unlink()
+    assert "no audit here yet. Begin it with --new" in opened() and own.plan.view()["phase"] == "before"
+    opened("--new")
+    assert own.state()["phase"] == "map" and own.plan.view()["phase"] == "before"
+    assert "not finished here. It began on 20" in opened() and own.state()["phase"] == "map"  # going on loses nothing
+    findings.write_text(kept)
+    own.show_problems()
+    assert own.plan.data["phase"] == "audit"
+
+    before = (repo / ".repo-audit/guide/problems.json").read_text()
+    assert "shows the audit of 20" in opened() and (repo / ".repo-audit/guide/problems.json").read_text() == before
+    assert not (repo / ".repo-audit/earlier").exists()  # an audit is not repeated because the site was opened
+    own.record({"audit": "run", "note": "only payments"}, "page")
+    assert "asked for an audit on the page" in opened() and own.job()["note"] == "only payments"
+
+
+def test_the_audit_skill_opens_the_browser(repo, monkeypatch):  # noqa: F811
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    open_audit(Guide(repo), browser=True)
+    assert len(opened) == 1 and opened[0] == Guide(repo).address()
+
+
+def test_an_audit_from_before_the_site_is_shown_on_it(repo):  # noqa: F811
     own = Guide(repo)
     own.reset()
     own.show_problems()
-    assert own.plan.data is None
-    own.record({"audit": "run"}, "page")
-    assert own.job()["do"] == "audit"
-    own.reset()
-    assert own.plan.data is None and own.job() is None
+    own.plan.path.unlink()  # as an older version of the plugin left it
+    assert "shows the audit of" in guide("open", repo, "--no-browser").stdout and own.plan.data["phase"] == "audit"
 
 
-def test_an_eval_of_one_feature_does_not_get_a_plan(work):
+def test_an_audit_is_only_an_audit_until_a_plan_is_started(work):
+    assert work.guide.job(ahead=False) is None and guide("next", work.repo, "--wait", 0).returncode == 3
+    assert handed(work)["do"] == "questions"  # the implement skill prepares them while the person reads
+    refuse("only reads", work.guide.record, {"feature": "chat", "act": "start", "good": "It is right"}, "page")
+    work.say("begin", scope=["one"], calls=[])
+    assert json.loads(guide("next", work.repo, "--wait", 0).stdout)["do"] == "questions"
+
+
+def test_the_audit_command_hands_out_a_step_in_a_few_words_too(started):
+    assert "step-builder" in json.loads(guide("next", started.repo, "--wait", 0).stdout)["how"]
+
+
+def test_the_review_of_one_feature_has_no_plan(work):
+    guide("open", work.repo, "--evaluate", "--no-browser")
+    assert work.plan.data is None and work.guide.state()["mode"] == "evaluate"  # an empty plan is not in its way
+    assert "shows the audit of" in guide("open", work.repo, "--no-browser").stdout and work.plan.data["phase"] == "audit"
     work.guide.reset(evaluating=True)
     assert work.plan.data is None
+
+
+def test_a_review_of_one_feature_is_not_an_audit(repo):  # noqa: F811
+    (repo / ".repo-audit/findings.json").write_text('{"findings": []}')
+    own = Guide(repo)
+    guide("open", repo, "--new", "--evaluate", "--no-browser")
+    assert "not finished here" in guide("open", repo, "--no-browser").stdout and own.plan.data is None
+    own.show_problems()
+    assert "only the review of one AI feature" in guide("open", repo, "--no-browser").stdout and own.plan.data is None
+
+
+def test_a_plan_under_way_stays_when_its_feature_is_reviewed(approved):
+    guide("open", approved.repo, "--evaluate", "--no-browser")
+    assert approved.plan.data["phase"] == "work"
 
 
 def test_after_a_clear_claude_hears_of_an_audit_from_the_page(empty):

@@ -2,9 +2,11 @@
 """The guided interface: a local page with what the audit found, and with the recorded answers of an AI feature.
 
 The audit, which changes nothing:
-    guide.py open <repo> [--new] [--evaluate] [--no-browser] [--drop-plan]
-                                                  start the page and print its address; --new begins a new audit,
-                                                  --evaluate is for the evaluate skill
+    guide.py open <repo> [--no-browser]           open the site, print its address, and say what is on it: an audit,
+                                                  one that is not finished, or none yet
+    guide.py open <repo> --new [--no-browser] [--drop-plan]
+                                                  begin a new audit there
+    guide.py open <repo> --evaluate [--new]       the smaller page of the evaluate skill, without a plan
     guide.py say <repo> "<text>"                  show what is being worked on now
     guide.py ask <repo> map                       show the map, wait, and print the answer
     guide.py problems <repo>                      show the checked findings on the map and in the index
@@ -66,7 +68,7 @@ HERE = Path(__file__).resolve().parent
 PAGE = HERE.parent / "ui/guide.html"
 FILES = {f"/fonts/{font.name}": (font, "font/woff2") for font in (HERE.parent / "ui/fonts").glob("*.woff2")} | {
     "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
-PAGE_VERSION = 4  # a page that is still open from an older version of the plugin is replaced
+PAGE_VERSION = 5  # a page that is still open from an older version of the plugin is replaced
 # What the audit found is only read. The person can say that something is not a problem, and take that back.
 FOUND = {"open": {"no": "no"}, "later": {"no": "no"}, "no": {"back": "open"}}
 # Work the person asked for: tracing, an eval, a grader. Where it can be, and what is possible there. The value is the next place.
@@ -156,8 +158,7 @@ class Guide:
 
     def reset(self, drop_plan: bool = False, evaluating: bool = False) -> None:
         """Begin a new audit; what the person rejected last time stays in rejected.json."""
-        # The site with the tabs Audit, Plan and Data stays that site, with an empty plan.
-        site, asked = self.plan.data is not None and not evaluating, read(self.file("state"), {}).get("asked") or {}
+        asked = read(self.file("state"), {}).get("asked") or {}
         self.plan.archive(drop_plan or asked.get("drop", False))
         self.set_aside()
         titles = {f["id"]: f["title"] for f in read(self.file("problems"), {}).get("findings", [])}
@@ -171,7 +172,7 @@ class Guide:
             self.file(name).unlink(missing_ok=True)
         write(self.file("state"), {"phase": "map", "waiting": False, "ask": 0, "finish": False, "mode": "audit",
                                    "message": "Reading the repository", "begun": time.time()})
-        if site:
+        if not evaluating:  # an empty plan makes the page the site with the tabs Audit, Plan and Data
             self.plan.start()
 
     def report(self) -> None:
@@ -289,7 +290,7 @@ class Guide:
             write(self.file("problems"), {"findings": data})
             write(self.file("items"), {f["id"]: {"state": "open", "note": ""} for f in data})
             self.update(phase="problems", message="", audited=round(time.time()))
-            if self.plan.data:
+            if self.plan.data:  # not for the evaluate skill
                 self.plan.start()
             self.report()
 
@@ -430,14 +431,15 @@ class Guide:
 
     # ---- Claude's side of a problem ----------------------------------------------
 
-    def job(self) -> dict | None:
-        """The oldest thing the person asked for that is not finished yet. A new audit replaces the rest, so it comes first."""
+    def job(self, ahead: bool = True) -> dict | None:
+        """The oldest thing the person asked for that is not finished yet. A new audit replaces the rest, so it comes first.
+        `ahead` prepares the questions of a plan while the person still reads the audit."""
         if asked := self.state().get("asked"):
             return {"do": "audit", "note": asked["note"], "how": "Follow the audit skill (repo-evals-auditor:audit), steps 1 and 2, on the page that is open: "
                     "begin with audit_session.py start, then 'guide.py open' with --new and --no-browser. The person chose this on the page, so do not ask again. "
                     "After 'guide.py problems', run 'next' again."}
         waiting = [(i["since"], k, i) for k, i in self.items().items() if i["state"] in JOBS]
-        if planned := self.plan.job():
+        if planned := self.plan.job(ahead):
             waiting.append((planned[0], "", planned[1]))
         for feature in features(self.repo):
             info = feature.info
@@ -540,7 +542,7 @@ class Guide:
                 raise Bad("there is no audit yet" if state["phase"] == "none" else "the problems are not ready yet")
             if body.get("plan"):
                 return self.plan.record(body, note)
-            if (body.get("observe") or body.get("act") == "start") and state.get("mode") == "audit" and not self.plan.data:
+            if (body.get("observe") or body.get("act") == "start") and state.get("mode") == "audit" and (self.plan.data or {"phase": "audit"})["phase"] == "audit":
                 raise Bad("the audit only reads. The implement skill builds tracing, datasets and evals")
             if body.get("feature"):
                 self.record_feature(body, note)
@@ -652,6 +654,8 @@ def open_page(guide: Guide, new: bool, browser: bool, drop_plan: bool = False, e
         guide.reset(drop_plan, evaluating)
     if evaluating:
         with guide.locked():
+            if (guide.plan.data or {}).get("phase") in ("before", "audit"):  # still empty; the next audit or plan brings it back
+                guide.plan.path.unlink()
             guide.update(mode="evaluate")
     address = guide.address()
     if not address:
@@ -668,6 +672,54 @@ def open_page(guide: Guide, new: bool, browser: bool, drop_plan: bool = False, e
     if browser:
         webbrowser.open(address)
     print(f"The guide is open at {address}")
+    return 0
+
+
+def open_site(guide: Guide, browser: bool) -> bool:
+    """Open the site on the finished audit, or on the button that asks for one. Says whether there is an audit."""
+    if not guide.file("problems").is_file():
+        found, state = guide.audit / "findings.json", read(guide.file("state"), {})
+        # Findings from before the last start belong to an older audit, and the new one was never finished.
+        if not found.is_file() or (guide.audit / "ACTIVE").is_file() or state.get("phase") == "none" or found.stat().st_mtime < state.get("begun", 0):
+            with guide.locked():
+                guide.idle()
+                guide.plan.start()
+            open_page(guide, False, browser)
+            return False
+        if not state:
+            guide.reset()
+        guide.show_problems()
+    if not guide.file("observe").is_file() and (guide.audit / "observe.json").is_file():
+        guide.show_observe()
+    with guide.locked():
+        guide.plan.start()
+    open_page(guide, False, browser)
+    if not guide.file("observe").is_file():
+        print("Nobody checked yet what each AI call records. Do that first: step 1.5 of the audit skill.")
+    return True
+
+
+def open_audit(guide: Guide, browser: bool) -> int:
+    """The audit skill opens the site before anything else, and hears what is on it. Nothing is begun or replaced here."""
+    state, date = read(guide.file("state"), {}), lambda at: time.strftime("%Y-%m-%d at %H:%M", time.localtime(at))
+    one_feature = state.get("mode") == "evaluate"
+    if state.get("phase") == "map":
+        if not one_feature:
+            with guide.locked():
+                guide.plan.start()
+        open_page(guide, False, browser)
+        print(f"An audit is not finished here. It began on {date(state.get('begun', 0))}.")
+    elif one_feature and not read(guide.file("problems"), {}).get("findings"):
+        open_page(guide, False, browser)
+        print("There is no audit here yet, only the review of one AI feature. Begin the audit with --new.")
+    else:
+        there = open_site(guide, browser)
+        if guide.state().get("asked"):
+            print("The person asked for an audit on the page. Run 'next': it prints their note.")
+        elif there:
+            print(f"The site shows the audit of {date(guide.audited())}. The person can run it again with a button there.")
+        else:
+            print("There is no audit here yet. Begin it with --new.")
     return 0
 
 
@@ -692,7 +744,7 @@ def ask_map(guide: Guide, wait: float) -> int:
     return NO_ANSWER
 
 
-def next_job(guide: Guide, wait: float, short=lambda job: job) -> int:
+def next_job(guide: Guide, wait: float, ahead: bool) -> int:
     if guide.state()["phase"] == "map":
         raise Bad("show the problems first")
     end, beat, mine = time.time() + wait, guide.dir / "listening", secrets.token_hex(8)
@@ -708,13 +760,13 @@ def next_job(guide: Guide, wait: float, short=lambda job: job) -> int:
             if replaced():  # after /clear, the conversation that started this command is gone, and a new one asks
                 print(json.dumps({"do": "nothing", "why": "a newer 'next' is waiting now, and it gets the job"}))
                 return 0
-            if job := guide.job():
+            if job := guide.job(ahead):
                 if job["do"] == "audit":
                     with guide.locked():
                         if not (asked := guide.state().get("asked")):
                             continue  # taken back in this moment
                         guide.update(asked=asked | {"taken": True})
-                print(json.dumps(short(job), indent=1, ensure_ascii=False))
+                print(json.dumps(guide.plan.hand_out(job), indent=1, ensure_ascii=False))
                 return 0
             if time.time() >= end:
                 print("Nothing was asked yet. Run the same command again to keep waiting.")
@@ -825,6 +877,8 @@ def main() -> int:
     try:
         if not guide.repo.is_dir():
             raise Bad(f"{guide.repo} is not a folder")
+        if args.action == "open" and not args.new and not args.evaluate:
+            return open_audit(guide, not args.no_browser)
         if args.action == "open":
             return open_page(guide, args.new, not args.no_browser, args.drop_plan, args.evaluate)
         if args.action == "serve":
@@ -834,7 +888,7 @@ def main() -> int:
                 raise Bad("only the map is asked this way: guide.py ask <repo> map")
             return ask_map(guide, args.wait)
         elif args.action == "next":
-            return next_job(guide, args.wait)
+            return next_job(guide, args.wait, ahead=False)  # an audit is only an audit, until the person starts a plan
         elif args.action == "run":
             return run_check(guide, args)
         elif args.action == "close":
@@ -878,8 +932,6 @@ def main() -> int:
             guide.report()
         if args.action in ("observe", "script", "problems", "plan", "change", "stuck"):
             print("Shown to the person.")
-        if args.action == "problems" and guide.plan.data:
-            print("This audit belongs to the site of the implement skill: leave out the end of the audit skill, and go on with 'implement.py next'.")
         return 0
     except (Bad, json.JSONDecodeError) as error:
         print(f"error: {error}", file=sys.stderr)

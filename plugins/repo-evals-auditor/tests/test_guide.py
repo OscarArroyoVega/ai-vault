@@ -75,7 +75,11 @@ def repo(tmp_path):
 def page(repo):
     result = guide("open", repo, "--new", "--no-browser")
     assert result.returncode == 0, result.stderr
-    return Page(result.stdout.split()[-1])
+    return Page(address(result))
+
+
+def address(opened):
+    return next(word for word in opened.stdout.split() if word.startswith("http://127.0.0.1:"))
 
 
 @pytest.fixture
@@ -330,7 +334,7 @@ def test_bugs_go_to_the_improvement_report_and_gaps_to_the_audit(repo, page):
 
 
 def test_a_page_of_an_older_version_is_replaced(repo, page):
-    assert guide("open", repo, "--no-browser").stdout.split()[-1].startswith(page.base)  # the same version keeps running
+    assert address(guide("open", repo, "--no-browser")).startswith(page.base)  # the same version keeps running
 
     class Old(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -345,12 +349,13 @@ def test_a_page_of_an_older_version_is_replaced(repo, page):
     threading.Thread(target=old.serve_forever, daemon=True).start()
     path = repo / ".repo-audit/guide/server.json"
     path.write_text(json.dumps({"port": old.server_port, "key": "k", "pid": 0}))
-    address = guide("open", repo, "--no-browser").stdout.split()[-1]
+    new = address(guide("open", repo, "--no-browser"))
     old.shutdown()
-    assert f":{old.server_port}/" not in address and Page(address).data()["page"]
+    assert f":{old.server_port}/" not in new and Page(new).data()["page"]
 
 
 def test_a_bug_seen_without_a_plan_is_added_too(repo, problems):
+    guide("open", repo, "--evaluate", "--no-browser")
     (repo / ".repo-audit/implement").mkdir(exist_ok=True)
     (repo / ".repo-audit/implement/found.json").write_text(json.dumps([BUG]))
     added = subprocess.run([sys.executable, GUIDE.parent / "implement.py", "found", repo], capture_output=True, text=True)

@@ -57,7 +57,7 @@ To go on after an interruption ("continue the plan"), run `<implement> open`, th
 
 | `do` | What it asks | Read |
 | --- | --- | --- |
-| `audit` | Run the audit, the first one or a new one, then go on with `next` | [the audit skill](../audit/SKILL.md), steps 1 and 2 |
+| `audit` | Run the audit, the first one or a new one, then go on with `next` | [the audit skill](../audit/SKILL.md), steps 1 and 2. The site is open already |
 | `questions` | Prepare what only the person can decide | [planning.md](references/planning.md) |
 | `write-plan` | Write the plan, or write it again from the note | [planning.md](references/planning.md) |
 | `draw` | Draw the diagrams of a plan that has none | "The diagrams" in [planning.md](references/planning.md) |

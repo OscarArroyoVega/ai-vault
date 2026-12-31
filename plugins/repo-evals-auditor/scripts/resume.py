@@ -17,7 +17,7 @@ def main() -> None:
     if data["phase"] == "before":
         state = json.loads(path.with_name("state.json").read_text(encoding="utf-8"))
         if state["phase"] == "map" or state.get("asked"):
-            print(f"An audit that the person started on the page of the repo-evals-auditor plugin is under way in {path.parents[2]}. What it found so far is saved on disk. "
+            print(f"An audit of the repo-evals-auditor plugin is under way in {path.parents[2]}. What it found so far is saved on disk. "
                   "When the person wants to go on, load the skill repo-evals-auditor:audit again before anything else, and follow its part on an interrupted audit. Until then, do nothing about it.")
         return
     if data["phase"] == "audit" or data.get("closing"):

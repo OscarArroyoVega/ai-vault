@@ -331,7 +331,7 @@ function planStatus() {
   const p = data.plan, now = active(), f = (data.features || []).find(x => ['script', 'stuck'].includes(x.state)), work = (data.features || []).find(x => x.state === 'collecting' || x.suggest || x.evaluate), said = data.state.message;
   if (f) return ['you', `look at the data of ${f.name}`, {tab: 'review', id: f.id}];
   if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.suggest ? 'judging the cases' : 'running the eval'];
-  if (p.phase === 'audit') return ['you', 'read the audit, then start the plan', {tab: 'plan'}];
+  if (p.phase === 'audit') return ['you', 'read the audit. If you want, start a plan afterwards', {tab: 'plan'}];
   if (p.phase === 'asking') return p.asked ? ['you', 'a few decisions', {tab: 'plan'}] : ['busy', 'preparing the questions', null, p.since];
   if (p.phase === 'planning') return ['busy', said || 'writing the plan', null, p.since];
   if (p.draw) return ['busy', 'drawing the diagrams of the plan'];

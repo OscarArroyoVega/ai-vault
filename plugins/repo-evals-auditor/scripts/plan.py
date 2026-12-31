@@ -414,10 +414,12 @@ class Plan:
         return {"scope": [k for k in data["scope"] if not for_app(findings.get(k, {}))],
                 "show with a test, do not fix": [k for k in data["scope"] if for_app(findings.get(k, {}))], "calls": data["calls"]}
 
-    def job(self) -> tuple[float, dict] | None:
+    def job(self, ahead: bool = True) -> tuple[float, dict] | None:
         """What Claude does next for the plan, with the time it was asked."""
         data = self.data
         if data is None:
+            return None
+        if data["phase"] == "audit" and not ahead:
             return None
         if data["phase"] in ("audit", "asking") and data["questions"] is None:
             return data["since"], {"do": "questions", "always": ALWAYS} | {k: v for k, v in (*self.scope(data).items(), ("note", data["note"])) if v}

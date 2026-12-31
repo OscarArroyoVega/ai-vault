@@ -19,7 +19,9 @@ Unzip, then in Claude Code (Python 3.11 or later and git are needed, no packages
 /plugin install repo-evals-auditor@repo-evals
 ```
 
-Restart, open your project and run `/repo-evals-auditor:implement`. A page opens in your browser. Its Audit tab has a button to run the audit; later it shows the result, and you can run it again there. If you only want the audit, `/repo-evals-auditor:audit` starts it at once.
+Restart, open your project and run `/repo-evals-auditor:audit`. A site opens in your browser, and the audit starts. If there is an audit already, the site shows it, with a button to run it again.
+
+`/repo-evals-auditor:implement` opens the same site to build what is missing. Without an audit, its Audit tab has a button to run one.
 
 The audit works like this. First you check a diagram of your systems. Then you get the result:
 
