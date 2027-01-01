@@ -8,8 +8,10 @@
 
 Fields: input, output, model, version, cost, time, error, request_id. `error` needs a call that failed.
 `trace` prints which fields are there, never what they contain. With a login, set PHOENIX_API_KEY.
+The page shows the recorded calls themselves, read with `calls`. They go from Phoenix to the page, and Claude does not see them.
 """
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -139,6 +141,58 @@ def trace(url: str, project: str, needs: set, lacks: set, minutes: float) -> int
     if leaked:
         print(f"Recorded although it should not be: {', '.join(sorted(leaked))}")
     return 1 if missing or leaked else 0
+
+
+# ---- for the page: recorded calls as a person reads them ----
+
+
+def message(attributes: dict, start: str) -> dict | None:
+    """One message out of attributes such as llm.input_messages.0.message.content."""
+    get = lambda key: attributes.get(f"{start}.message.{key}")  # noqa: E731
+    texts = [get("content")] + [attributes[k] for k in sorted(attributes) if k.startswith(f"{start}.message.contents.") and k.endswith(".message_content.text")]
+    tools = [f"[uses {attributes[k]}]" for k in sorted(attributes) if k.startswith(f"{start}.message.tool_calls.") and k.endswith("function.name")]
+    text = "\n".join(str(t) for t in [*texts, *tools] if t)
+    return {"role": str(get("role") or ""), "text": text} if text else None
+
+
+def readable(span: dict, url: str) -> dict:
+    a, ids = span.get("attributes") or {}, span.get("context") or {}
+    messages = {}
+    for side in ("input", "output"):
+        numbers = sorted({int(k.split(".")[2]) for k in a if k.startswith(f"llm.{side}_messages.") and k.split(".")[2].isdigit()})
+        messages[side] = [m for n in numbers if (m := message(a, f"llm.{side}_messages.{n}"))]
+        if not messages[side] and a.get(f"{side}.value"):
+            messages[side] = [{"role": "", "text": str(a[f"{side}.value"])}]
+    facts = {"Model": a.get("llm.model_name"), "Prompt version": next((a[k] for k in FIELDS["version"] if a.get(k)), None), "Tokens": a.get("llm.token_count.total"),
+             "Request ID": next((a[k] for k in FIELDS["request_id"] if a.get(k)), None)}
+    with contextlib.suppress(ValueError, TypeError, KeyError):
+        start, end = (datetime.datetime.fromisoformat(span[k]) for k in ("start_time", "end_time"))
+        facts["Seconds"] = round((end - start).total_seconds(), 1)
+    failed = span.get("status_code") == "ERROR"
+    return {"id": ids.get("span_id") or span.get("id") or "", "at": span.get("start_time") or "", "name": span.get("name") or "", **messages, "facts": {k: str(v) for k, v in facts.items() if v not in (None, "")},
+            "error": str(span.get("status_message") or "It failed, without a message") if failed else "",
+            "link": f"{url}/redirects/spans/{urllib.parse.quote(ids['span_id'], safe='')}" if ids.get("span_id") else ""}
+
+
+def calls(url: str, project: str, most: int = 30) -> dict:
+    """The newest AI calls of a project, or why they cannot be shown. Only from a Phoenix on this computer."""
+    url = url.rstrip("/")
+    if not url or not project:
+        return {"problem": "The plan does not say yet where calls are recorded.", "calls": []}
+    if urllib.parse.urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1"):
+        return {"problem": "Calls are shown here only from a Phoenix on this computer. Open Phoenix itself to read them.", "calls": []}
+    since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=30)).isoformat()
+    found, cursor = [], ""
+    for _ in range(3):
+        query = urllib.parse.urlencode({"limit": 100, "start_time": since, "span_kind": "LLM"} | ({"cursor": cursor} if cursor else {}))
+        status, _, body = get(f"{url}/v1/projects/{urllib.parse.quote(project, safe='')}/spans?{query}", 10)
+        if status != 200 or not isinstance(body, dict):
+            return {"problem": {0: f"Nothing answers at {url}. Is Phoenix running?", 401: "Phoenix asks for a login.", 404: f"Phoenix has no project {project!r} yet, so nothing was recorded."}.get(status, f"Phoenix answered with status {status}."), "calls": []}
+        found += [s for s in body.get("data") or [] if s.get("span_kind") == "LLM"]
+        if not (cursor := body.get("next_cursor") or ""):
+            break
+    found.sort(key=lambda s: s.get("start_time") or "", reverse=True)
+    return {"problem": "", "project": project, "calls": [readable(s, url) for s in found[:most]]}
 
 
 def main() -> int:

@@ -3,14 +3,18 @@
 Everything lives in .repo-audit/cases/<feature>/, which git ignores:
     feature.json      what it is, what a good answer is, and where the work stands
     cases.jsonl       recorded answers, personal data masked; deleted after KEEP_DAYS
-    labels.jsonl      what the person said, one line each, never rewritten
+    labels.jsonl      what was said about them and by whom, one line each, never rewritten
     suggested.jsonl   Claude's own verdicts, only if the person asked for them
-    examples.jsonl    what the person approved; written to evals/<feature>/ for git
+    examples.jsonl    what was approved; written to evals/<feature>/ for git
     runs.jsonl        results of the eval
+
+The first version of a dataset is a beta: judged by a developer, or by Claude if the person asks for that. It is enough to
+build and try everything. Each example keeps who checked it last, and it stays a beta until a specialist did.
 
 One exported answer is one JSON line. Only `input` and `output` are required:
     {"input": "...", "output": "...", "context": "...", "date": "2026-12-01T10:00:00Z", "version": "...",
-     "request_id": "...", "conversation": "...", "signals": ["thumbs_down"], "source": "production"}
+     "request_id": "...", "conversation": "...", "signals": ["thumbs_down"], "source": "production",
+     "trace": "http://127.0.0.1:6006/...", "facts": {"model": "...", "tokens": 812}}
 """
 import datetime
 import hashlib
@@ -33,6 +37,8 @@ NORMAL, FAILURES = 40, 20  # cases kept from one import
 REPEAT_EVERY = 10
 VERDICTS = ("pass", "fail", "unsure")
 TEXTS = ("input", "output", "context")
+RANK = {"claude": 0, "developer": 1, "specialist": 2}  # who checked something; a later check can count more
+LINK = re.compile(r"https?://[^\s\"'<>]{1,500}")
 DATE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}")
 PERSONAL = [
     ("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
@@ -165,7 +171,9 @@ class Feature:
             rows.append({k: mask(v) for k, v in text.items()} | {
                 "id": key, "source": "made" if row.get("source") == "made" else "production",
                 "date": str(row.get("date") or "")[:25], "version": mask(str(row.get("version") or ""))[:100],
-                "group": "talk-" + digest(row.get("conversation") or key), "signals": [str(s)[:40] for s in row.get("signals") or []][:5]})
+                "group": "talk-" + digest(row.get("conversation") or key), "signals": [str(s)[:40] for s in row.get("signals") or []][:5]}
+                | ({"trace": row["trace"]} if LINK.fullmatch(str(row.get("trace") or "")) else {})
+                | ({"facts": {str(k)[:30]: mask(str(v))[:80] for k, v in list(row["facts"].items())[:6]}} if isinstance(row.get("facts"), dict) else {}))
         if not rows:
             raise Bad(f"{export.name} holds no new answers")
         pick = random.Random(digest(*(r["id"] for r in rows)))
@@ -185,37 +193,107 @@ class Feature:
     def labels(self) -> list:
         return lines(self.file("labels.jsonl"))
 
-    def now(self) -> dict | None:
-        """What the person does next: judge a case, or decide whether it becomes an example."""
-        cases, labels = self.cases(), self.labels()
+    def said(self, labels: list | None = None) -> dict:
+        """The present verdict on each case, the latest last. A later word replaces an earlier one, and a case can be taken up again."""
+        out = {}
+        for x in self.labels() if labels is None else labels:
+            if x.get("reopened") or x.get("verdict") and not x.get("repeat"):
+                out.pop(x["case"], None)
+                if not x.get("reopened"):
+                    out[x["case"]] = x
+        return out
+
+    def decided(self, labels: list | None = None, examples: list | None = None) -> set:
+        """The cases that became an example, or were left out or taken out."""
+        out = {e["id"] for e in (self.examples() if examples is None else examples)}
+        for x in self.labels() if labels is None else labels:
+            if x.get("decision"):
+                out.add(x["case"])
+            elif x.get("reopened"):
+                out.discard(x["case"])
+        return out
+
+    def open(self, cases: list, labels: list | None = None, examples: list | None = None) -> list:
+        """Cases that no person judged yet. Where Claude was not sure, a person still has to look."""
+        labels = self.labels() if labels is None else labels
+        said, decided, back = self.said(labels), self.decided(labels, examples), {x["case"] for x in labels if x.get("reopened")}
+        left = [c for c in cases if c["id"] not in said or said[c["id"]].get("by") == "claude" and c["id"] not in decided]
+        return sorted(left, key=lambda c: c["id"] not in back)  # what the person took up again comes first
+
+    def unseen(self, role: str, labels: list | None = None, examples: list | None = None) -> list:
+        """Examples that somebody with less knowledge checked last, and that this person did not see yet."""
+        said = self.said(labels)
+        return [e for e in (self.examples() if examples is None else examples) if RANK[e.get("checked", "developer")] < RANK[role] and RANK[said.get(e["id"], {}).get("by", "claude")] < RANK[role]]
+
+    def now(self, role: str = "developer") -> dict | None:
+        """What the person does next: judge a case, decide whether it becomes an example, or check an example again."""
+        cases, labels, examples = self.cases(), self.labels(), self.examples()
+        said, decided = self.said(labels), self.decided(labels, examples)
         by_id = {c["id"]: c for c in cases}
-        first = [x for x in labels if x.get("verdict") and not x.get("repeat")]
-        decided = {x["case"] for x in labels if x.get("decision")}
-        if first and first[-1]["verdict"] != "unsure" and first[-1]["case"] not in decided:
-            last = first[-1]
+        own = [x for x in said.values() if x.get("by") != "claude" and x["case"] in by_id]
+        if own and own[-1]["verdict"] != "unsure" and own[-1]["case"] not in decided:
+            last = own[-1]
             hint = next((s for s in lines(self.file("suggested.jsonl")) if s["case"] == last["case"]), None)
             return {"step": "example", "case": by_id[last["case"]], "label": last, "suggested": hint}
-        repeats = [x["case"] for x in labels if x.get("repeat")]
-        if len(first) // REPEAT_EVERY > len(repeats):
-            # Shown like any other case, so that the person judges it afresh.
-            return {"step": "judge", "case": by_id[next(x["case"] for x in first if x["case"] not in repeats)]}
-        judged = {x["case"] for x in first}
-        case = next((c for c in cases if c["id"] not in judged), None)
-        return {"step": "judge", "case": case} if case else None
+        if role == "developer":
+            repeats = {x["case"] for x in labels if x.get("repeat")}
+            mine = [x["case"] for x in own if x.get("by", "developer") == role]
+            if len(mine) // REPEAT_EVERY > len(repeats) and (again := next((c for c in mine if c not in repeats), None)):
+                # Shown like any other case, so that the person judges it afresh.
+                return {"step": "judge", "case": by_id[again]}
+        judge, review = next(iter(self.open(cases, labels, examples)), None), next(iter(self.unseen(role, labels, examples)), None)
+        if review and (role == "specialist" or not judge):  # the examples decide the score, so a specialist begins there
+            shown = {"signals": [], "date": ""} | by_id.get(review["id"], {}) | {k: review.get(k) or "" for k in ("id", *TEXTS, "source", "pool", "version")}
+            return {"step": "review", "case": shown, "before": {k: review.get(k) for k in ("verdict", "why", "expected")} | {"by": review.get("checked", "developer")}}
+        return {"step": "judge", "case": judge} if judge else None
 
-    def judge(self, case: str, verdict: str, note: str) -> None:
-        now = self.now()
+    def judge(self, case: str, verdict: str, note: str, by: str = "developer") -> None:
+        now = self.now(by)
         if not self.info.get("good"):
             raise Bad("write what a good answer is first")
         if not now or now["step"] != "judge" or now["case"]["id"] != case:
             raise Bad("this case has moved on; look at it again")
+        self.sound(verdict, note)
+        repeat = self.said().get(case, {"by": "claude"}).get("by") != "claude"
+        append(self.file("labels.jsonl"), {"case": case, "verdict": verdict, "note": mask(note), "by": by, "at": time.time()}
+               | ({"repeat": True} if repeat else {}))
+        if self.info.get("draft") and not self.open(self.cases()):
+            self.update(draft=None)  # the person was faster, so Claude has nothing to label and nothing to read
+
+    @staticmethod
+    def sound(verdict: str, note: str) -> None:
         if verdict not in VERDICTS:
             raise Bad("choose pass, fail or unsure")
         if verdict == "fail" and not note:
             raise Bad("say what is wrong with it")
-        repeat = any(x["case"] == case for x in self.labels())
-        append(self.file("labels.jsonl"), {"case": case, "verdict": verdict, "note": mask(note), "at": time.time()}
-               | ({"repeat": True} if repeat else {}))
+
+    def reopen(self, case: str) -> None:
+        """Take back a verdict, so that the case is judged again. An example is corrected instead, see `review`."""
+        if case in {e["id"] for e in self.examples()}:
+            raise Bad("this is an example already; correct it there")
+        if case not in self.said() or case not in {c["id"] for c in self.cases()}:
+            raise Bad("there is no verdict to take back")
+        append(self.file("labels.jsonl"), {"case": case, "reopened": True, "at": time.time()})
+
+    @staticmethod
+    def texts(example: dict) -> dict:
+        text = {k: str(example.get(k) or "").strip() for k in (*TEXTS, "expected")}
+        if not (text["input"] and text["expected"]):
+            raise Bad("an example needs the input and what a good answer does")
+        if example.get("clean") is not True:
+            raise Bad("confirm that no personal data is left")
+        return text
+
+    def add(self, shown: dict, text: dict, label: dict, clean: bool) -> None:
+        # Tuning or test is settled here once, by conversation, so that nobody can pick it.
+        sides = {e["group"]: e.get("side", e["split"]) for e in self.examples()}
+        block, place = divmod(len(sides), 3)  # one conversation in three, at a place that is not predictable
+        before = next((x["side"] for x in self.labels() if x["case"] == shown["id"] and x.get("side")), None)  # taken out once, and judged again
+        side = sides.get(shown["group"]) or before or ("tuning" if int(digest(self.id, next(iter(sides), ""), block), 16) % 3 == place else "test")
+        append(self.file("examples.jsonl"), {
+            "id": shown["id"], **text, "verdict": label["verdict"], "why": label["note"], "checked": label.get("by", "developer"), "clean": clean,
+            "split": side, "side": side, "group": shown["group"], "pool": shown["pool"],
+            "source": shown["source"], "version": shown["version"], "approved": datetime.date.today().isoformat()})
 
     def decide(self, case: str, example: dict | None) -> None:
         """Approve the judged case as an example, with the person's own edits, or leave it out."""
@@ -223,26 +301,37 @@ class Feature:
         if not now or now["step"] != "example" or now["case"]["id"] != case:
             raise Bad("this case has moved on; look at it again")
         if example is not None:
-            text = {k: str(example.get(k) or "").strip() for k in (*TEXTS, "expected")}
-            if not (text["input"] and text["expected"]):
-                raise Bad("an example needs the input and what a good answer does")
-            if example.get("clean") is not True:
-                raise Bad("confirm that no personal data is left")
-            shown = now["case"]
-            # Tuning or test is settled here once, by conversation, so that nobody can pick it.
-            sides = {e["group"]: e.get("side", e["split"]) for e in self.examples()}
-            block, place = divmod(len(sides), 3)  # one conversation in three, at a place that is not predictable
-            side = sides.get(shown["group"]) or ("tuning" if int(digest(self.id, next(iter(sides), ""), block), 16) % 3 == place else "test")
-            append(self.file("examples.jsonl"), {
-                "id": case, **text, "verdict": now["label"]["verdict"], "why": now["label"]["note"],
-                "split": side, "side": side, "group": shown["group"], "pool": shown["pool"],
-                "source": shown["source"], "version": shown["version"], "approved": datetime.date.today().isoformat()})
+            self.add(now["case"], self.texts(example), now["label"], True)
         append(self.file("labels.jsonl"), {"case": case, "decision": "example" if example else "skip", "at": time.time()})
+
+    def draft(self, rows: list) -> int:
+        """Claude's own verdicts as the first version of the dataset, so that the rest can be built. They never replace a person's."""
+        waiting, done = {c["id"]: c for c in self.open(self.cases())}, 0
+        for r in rows:
+            if r.get("verdict") not in VERDICTS or not r.get("reason") or r["verdict"] != "unsure" and not r.get("personal") and not str(r.get("expected") or "").strip():
+                raise Bad(f"{r.get('case')}: needs a verdict (pass, fail or unsure), a reason, and unless it is unsure or personal what a good answer does, as 'expected'")
+        for r in rows:
+            if not (case := waiting.pop(r.get("case"), None)):
+                continue
+            label = {"case": case["id"], "verdict": r["verdict"], "note": mask(str(r["reason"])), "by": "claude", "at": time.time()}
+            append(self.file("labels.jsonl"), label)
+            done += 1
+            if r["verdict"] != "unsure" and not r.get("personal"):
+                # A name that Claude overlooked must not reach git: for answers of real users, a person confirms that first.
+                self.add(case, {k: case.get(k) or "" for k in TEXTS} | {"expected": mask(str(r["expected"]).strip())}, label, case["source"] == "made")
+        if not done:
+            raise Bad("none of these cases is waiting for a verdict")
+        return done
 
     def examples(self) -> list:
         return lines(self.file("examples.jsonl"))
 
-    def change(self, case: str, example: dict | None, reason: str) -> None:
+    def levels(self, split: str = "") -> dict:
+        """How many examples were checked last by whom."""
+        rows = [e.get("checked", "developer") for e in self.examples() if not split or e["split"] == split]
+        return {k: rows.count(k) for k in RANK}
+
+    def change(self, case: str, example: dict | None, reason: str, by: str = "developer") -> None:
         """Correct an approved example, or take it out. Its side stays, and so does the person's verdict."""
         rows = self.examples()
         row = next((e for e in rows if e["id"] == case), None)
@@ -252,16 +341,33 @@ class Feature:
             if not reason:
                 raise Bad("say why this example is taken out")
             rows.remove(row)
+            append(self.file("labels.jsonl"), {"case": case, "decision": "skip", "side": row.get("side", row["split"]), "at": time.time()})
         else:
-            text = {k: str(example.get(k) or "").strip() for k in (*TEXTS, "expected")}
-            if not (text["input"] and text["expected"]):
-                raise Bad("an example needs the input and what a good answer does")
-            if example.get("clean") is not True:
-                raise Bad("confirm that no personal data is left")
-            row |= text
+            row |= self.texts(example) | {"checked": by, "clean": True}
         rewrite(self.file("examples.jsonl"), rows)
         # Taking out a failing test example raises the score, so the log keeps that it happened.
-        append(self.file("labels.jsonl"), {"case": case, "changed": "edited" if example else "removed", "reason": mask(reason), "at": time.time()})
+        append(self.file("labels.jsonl"), {"case": case, "changed": "edited" if example else "removed", "reason": mask(reason), "by": by, "at": time.time()})
+
+    def review(self, case: str, verdict: str, note: str, example: dict, by: str) -> None:
+        """Check an example again: confirm it or correct it, also its verdict. What a specialist cannot tell is taken out."""
+        rows = self.examples()
+        row = next((e for e in rows if e["id"] == case), None)
+        if not row:
+            raise Bad("there is no such example")
+        self.sound(verdict, note)
+        said = {"case": case, "verdict": verdict, "note": mask(note), "by": by, "at": time.time()}
+        if verdict == "unsure":
+            if by == "specialist":
+                self.change(case, None, note or "a specialist could not tell", by)
+            return append(self.file("labels.jsonl"), said)
+        why = mask(note) or (row["why"] if row["verdict"] == verdict else "")
+        row |= self.texts(example) | {"verdict": verdict, "why": why, "checked": by, "clean": True}
+        rewrite(self.file("examples.jsonl"), rows)
+        append(self.file("labels.jsonl"), said)
+
+    def confirm_clean(self) -> None:
+        """The person read the examples that Claude made from real answers, and found no personal data in them."""
+        rewrite(self.file("examples.jsonl"), [e | {"clean": True} for e in self.examples()])
 
     def validate(self) -> list[dict]:
         """What is wrong with the approved examples as a dataset. An error has to be corrected; a warning limits what a score means."""
@@ -275,6 +381,7 @@ class Feature:
 
         add("error", "Examples without a question, or without what a good answer does: {n}", [e for e in rows if not (e["input"].strip() and e["expected"].strip())])
         add("error", "Examples with something that looks like an email, a long number or a secret: {n}", [e for e in rows if any(mask(e.get(k) or "") != (e.get(k) or "") for k in (*TEXTS, "expected"))])
+        add("error", "Examples of real users that no person read for names and addresses yet: {n}", [e for e in rows if e.get("clean") is False])
         add("error", "Test examples whose question is also, or almost, a tuning example: {n}. They cannot measure what was tuned on them",
             [e for e in sides["test"] if similar_rows([words[e["id"]]], [words[t["id"]] for t in sides["tuning"]])])
         add("warning", "Test examples that are nearly copies of another one, and so count double: {n}",
@@ -300,9 +407,11 @@ class Feature:
     def publish(self) -> list[str]:
         """Write the approved examples where git keeps them."""
         rows, names = self.examples(), []
+        if any(e.get("clean") is False for e in rows):  # before anything is written: what is in git stays there
+            raise Bad("some examples come from real users, and no person read them for names yet. The person does that on the Data tab, under 'To fix'")
         for split in ("tuning", "test"):
             path = self.committed / f"{split}.jsonl"
-            rewrite(path, [{k: v for k, v in r.items() if k not in ("split", "side")} for r in rows if r["split"] == split])
+            rewrite(path, [{k: v for k, v in r.items() if k not in ("split", "side", "clean")} for r in rows if r["split"] == split])
             names.append(path.relative_to(self.repo).as_posix())
         ignored = subprocess.run(["git", "-C", self.repo, "check-ignore", *names], capture_output=True, text=True).stdout.split()
         return [f"{n} (git ignores this file)" if n in ignored else n for n in names]
@@ -348,7 +457,7 @@ class Feature:
         if not test:
             raise Bad("no test examples are approved yet")
         pool = {e["id"]: e["pool"] for e in test}
-        blind = [{k: v for k, v in e.items() if k not in ("verdict", "why", "split", "side")} for e in examples]
+        blind = [{k: v for k, v in e.items() if k not in ("verdict", "why", "split", "side", "checked", "clean")} for e in examples]
         said = {e["id"]: e["verdict"] == "pass" for e in examples}
         check = self.grade(command, blind, True, limit)
         split = {e["id"]: e["split"] for e in examples}
@@ -358,7 +467,7 @@ class Feature:
         }, "disagree": [r["id"] for r in check if r["passed"] != said[r["id"]]], "results": [], "tuning": {
             "agree": sum(r["passed"] == said[r["id"]] for r in check if split[r["id"]] == "tuning"),
             "total": sum(s == "tuning" for s in split.values())},
-            "alike": similar_rows([frozenset(re.findall(r"\w+", e["input"].lower())) for e in test])}
+            "alike": similar_rows([frozenset(re.findall(r"\w+", e["input"].lower())) for e in test]), "checked": self.levels("test")}
         if not recorded_only:
             hidden = [{k: v for k, v in e.items() if k != "output"} for e in blind if e["id"] in pool]
             run["results"] = self.grade(command, hidden, False, limit)
@@ -373,20 +482,28 @@ class Feature:
 
     # ---- what the page shows ------------------------------------------------------------
 
-    def view(self) -> dict:
+    def view(self, role: str = "developer") -> dict:
         labels, examples, runs = self.labels(), self.examples(), lines(self.file("runs.jsonl"))
-        first = {x["case"]: x["verdict"] for x in labels if x.get("verdict") and not x.get("repeat")}
+        said = self.said(labels)
+        first = {k: x["verdict"] for k, x in said.items()}
         again = [x for x in labels if x.get("repeat")]
         cases = self.cases()
-        pools = {c["id"]: c["pool"] for c in cases}
+        left = {c["id"] for c in self.open(cases, labels, examples)}
+        pools, kept = {c["id"]: c["pool"] for c in cases}, {e["id"] for e in examples}
         judged = [{"passed": v == "pass"} for k, v in first.items() if v != "unsure" and pools.get(k) == "normal"]
         now, more = score(judged), len(judged) + 10
         wider = interval(round(now["passed"] / now["total"] * more), more) if judged else (0, 1)
         hints = {s["case"]: s["verdict"] for s in lines(self.file("suggested.jsonl"))}
-        both = [k for k, v in first.items() if k in hints and v != "unsure" and hints[k] != "unsure"]
+        both = [k for k, x in said.items() if x.get("by") != "claude" and k in hints and x["verdict"] != "unsure" and hints[k] != "unsure"]
         texts = {e["id"]: {k: e[k] for k in ("input", "expected", "pool", "split")} for e in examples}
         return self.info | {
-            "now": self.now(), "cases": len(cases), "judged": len(first), "good_rate": now,
+            "now": self.now(role), "cases": len(cases), "judged": len(cases) - len(left), "good_rate": now,
+            "levels": self.levels(), "unseen": len(self.unseen(role, labels, examples)),
+            # Words the person used before, to use again with one click.
+            "reasons": list(dict.fromkeys(x["note"] for x in reversed(said.values()) if x["verdict"] == "fail" and x["note"] and len(x["note"]) <= 90 and x.get("by") != "claude"))[:5],
+            "goals": list(dict.fromkeys(e["expected"] for e in reversed(examples) if len(e["expected"]) <= 200 and e.get("checked") != "claude"))[:4],
+            "aside": [{k: c.get(k) or "" for k in ("id", *TEXTS, "source")} | {k: said[c["id"]].get(k) for k in ("verdict", "note")} | {"by": said[c["id"]].get("by", "developer")}
+                      for c in cases if c["id"] in said and c["id"] not in kept],
             "gain": round((now["high"] - now["low"] - wider[1] + wider[0]) * 100, 1),
             "same": sum(first.get(x["case"]) == x["verdict"] for x in again), "again": len(again),
             "claude": {"agree": sum(first[k] == hints[k] for k in both), "total": len(both), "ready": len(hints)},
@@ -395,8 +512,15 @@ class Feature:
             "runs": [r | {"results": [x | texts[x["id"]] for x in r["results"] if not x["passed"] and x["id"] in texts],
                           "disagree": [texts[i] | {"id": i} for i in r["disagree"] if i in texts]} for r in runs[-1:]],
             "history": [{k: r.get(k) for k in ("label", "at", "commit", "scores")} for r in runs[-12:]],
-            "approved": [{k: e.get(k) for k in ("id", *TEXTS, "expected", "verdict", "why", "split", "pool", "source", "approved")} for e in examples], "report": self.validate(),
+            "approved": [{k: e.get(k) for k in ("id", *TEXTS, "expected", "verdict", "why", "split", "pool", "source", "approved")}
+                         | {"checked": e.get("checked", "developer"), "clean": e.get("clean") is not False} for e in examples], "report": self.validate(),
             "removed": sum(x.get("changed") == "removed" for x in labels)}
+
+    def drop(self) -> None:
+        """The person does not need these answers after all. What was judged already stays."""
+        if self.cases() or self.examples():
+            return self.update(state="ready", problem="")
+        self.file("feature.json").unlink()
 
 
 def features(repo: Path) -> list[Feature]:

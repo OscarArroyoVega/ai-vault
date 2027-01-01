@@ -21,6 +21,26 @@ A check that cannot pass is information. Find the cause; if the plan was wrong, 
 
 After a requested change, commit on top and record the checks again; the old results no longer count.
 
+## `prepare`: get a part of the person ready
+
+The next part is the person's, and they should find everything in place: no file to look for, no program to start, no address to guess. The job has the `guide` of the part, or none if the plan is from an older version. Save `.repo-audit/implement/prepared.json`, then `<implement> prepared <repo> --substep <step>/<substep>`:
+
+```json
+{"guide": {"...": "the whole guide, as in planning.md, now with what you know"},
+ "project": "<project in Phoenix>",
+ "list": {"id": "refund-words", "title": "Words of the price rules", "question": "Are the words in the rule, and do they state its limit?", "file": "tests/data/pairs.json",
+   "rows": [{"id": "r1", "title": "Refund after 30 days", "show": {"The rule": "...", "Words the test looks for": "refund, 30 days"}, "link": "https://... the source, if there is one"}]}}
+```
+
+- Leave out `guide` if the one of the plan is complete. Without one, write it as under "The guide of a part that is the person's" in [planning.md](planning.md). Keep what the part asks; only explain it.
+- **`list`**: one row for each thing to judge, at most 200. `question` is answered with right or wrong for every row, so ask one thing. Under `show`, put the source first and then what you made from it, in full, so that the person can decide without opening another file. `file` is where the data is in the repository. Never put recorded answers of users into a list.
+- **`look`**: start the app and Phoenix if they are not running, and check that both answer. Put the address of the app in `open`, and in `steps` a question the person can copy. Set `project`, so that the page can show the recorded calls itself. Say in your report which programs still run.
+- Never do the person's part: no tick, no verdict, and no call in their name that the plan does not allow.
+
+## `correct-list`: the person found wrong rows
+
+The job has `wrong rows`, each with what the person said. Correct them in `file`, look for the same mistake in the other rows, run the tests that use the file, and commit. Then write the whole list again to `prepared.json`, with the same `id` and the same row ids, and run `<implement> prepared <repo> --substep <step>/<substep> --commit <sha>`. Verdicts stay on rows that did not change, and the person checks the changed ones again. If you think that the person is mistaken, do not argue in the row: ask with `stuck`.
+
 ## A test for a missing test, and a test that shows a problem
 
 For code that works and had no test: write the test, break the code on purpose, record the failure with `--should-fail`, take the change back with `git restore <file>` and record that it passes. Do this only in a file without uncommitted changes, and make no copies outside the repository.
@@ -37,11 +57,12 @@ The person does this on the Data tab, and `next` gives you `collect` when they s
 
 - `input` from the last `llm.input_messages.N.message.content` with the role `user`, not from `input.value`, which holds the whole request;
 - `output` from `llm.output_messages.0.message.content`, or its `contents.N.message_content.text`;
-- `context` from the earlier messages, `version` from `llm.prompt_template.version`, `request_id` from `metadata.request_id` or else the span id, `conversation` from `session.id`.
+- `context` from the earlier messages, `version` from `llm.prompt_template.version`, `request_id` from `metadata.request_id` or else the span id, `conversation` from `session.id`;
+- `trace` as `<viewer>/redirects/spans/<context.span_id>`, which opens the call in Phoenix 14.2 or later, and `facts` with the model and the tokens. The person sees both beside the answer.
 
 Leave out test calls. One user turn with tool calls makes several spans: keep the last one, which holds the answer. If there are too few recorded answers, say how many there are and let the person choose between waiting and invented questions.
 
-The Data tab checks the approved examples after each change: missing texts, personal data, copies between tuning and test, copies inside the test, size, balance and invented questions. The person corrects them there; you never edit their examples.
+The Data tab checks the approved examples after each change: missing texts, personal data, copies between tuning and test, copies inside the test, size, balance and invented questions. The person corrects them there; you never edit their examples. Examples that you labelled in a `draft` job from answers of real users stay out of git until a person has read them for names.
 
 ## Evals
 
@@ -49,7 +70,7 @@ Build the eval as described under "`eval-<feature>`: build the eval" in [evaluat
 
 `<guide> evaluate <repo> --feature <id> --label "Grader check" --recorded-only -- <command>`
 
-It writes the approved examples to `evals/<feature>/` and compares the grader with the person. The checks `grader` and `scored` turn green from its result. Commit the examples with the eval. Run it without `--recorded-only` only if the approved step names the cost.
+It writes the approved examples to `evals/<feature>/` and compares the grader with the person. It also prints who checked the examples last. If that was you, a model that grades like you proves little: say so in the summary. The checks `grader` and `scored` turn green from its result. Commit the examples with the eval. Run it without `--recorded-only` only if the approved step names the cost.
 
 ## `undo-step`
 

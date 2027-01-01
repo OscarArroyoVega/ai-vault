@@ -189,6 +189,7 @@ td,td:first-child,td:last-child,td:nth-child(2){border:0;padding:3px 0;width:aut
 <div class="turn" id="turn"><span class="sign" id="sign"></span><p role="status"><b id="turnhead"></b> <span id="statustext">Connecting</span></p><time id="turntime"></time><span id="jump"></span></div></header>
 <div class="shell"><nav id="plan" aria-label="The plan" hidden></nav><main class="wrap" id="main" tabindex="-1"></main></div>
 <script src="plan.js"></script>
+<script src="data.js"></script>
 <script src="diagram.js"></script>
 <script>/* A server that was started by an older version does not have the diagrams. */ window.planPicture ||= () => null; window.stepPicture ||= () => null;</script>
 <script>
@@ -511,7 +512,7 @@ function observeView() {
 }
 function callBox(c, lacks) {
   const key = 'call' + c.id, d = drafted(key), f = feature(c.id), work = problem('record-' + c.id);
-  const start = main('Review its answers', () => send({feature: c.id, act: 'start', good: d.good, made: !!d.made}).then(() => error || go({tab: 'review', id: c.id})));
+  const start = main('Collect and judge its answers', () => send({feature: c.id, act: 'start', good: d.good, made: !!d.made}).then(() => error || go({tab: 'review', id: c.id})));
   const set = () => { start.disabled = busy || !(d.good || '').trim(); };
   const users = el('input', {type: 'checkbox', id: 'made'}); users.checked = !!d.made; users.addEventListener('change', () => { d.made = users.checked; save(); });
   const out = el('section', {class: 'work'}, el('div', {class: 'rest'}, el('div', {class: 'card'}, eye('What is recorded'), h(2, c.name), el('p', {}, el('code', {}, `${c.file}:${c.line}`)),
@@ -519,7 +520,7 @@ function callBox(c, lacks) {
         x.note && el('p', {}, x.note), x.file ? [el('p', {}, el('code', {}, `${x.file}:${x.line}`)), el('pre', {}, x.quote)] : el('p', {}, 'Nothing in the code keeps it.')); }))),
     !building() && !evaluating() ? el('aside', {class: 'card side'}, eye('Recording'), h(3, lacks.length ? `${lacks.length} of 8 not fully recorded` : 'Everything is recorded'), el('p', {}, 'The audit only shows this. To record what is missing, and to build a dataset and an eval for this call, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code.')) : building() ? el('aside', {class: 'card side'}, eye('In the plan'), h(3, data.plan.calls.includes(c.id) ? 'This call is part of your plan' : 'This call is not in your plan'), el('p', {}, 'The plan adds what is missing here, and builds its dataset and its eval.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))) : el('aside', {class: 'side stack', style: 'grid-row:1/3'},
       el('div', {class: 'card'}, eye('Review'), f ? [h(3, 'Its answers are under review'), main('Go to the review', () => go({tab: 'review', id: c.id}))]
-        : [h(3, 'Read its answers and build an eval'), el('p', {}, 'Say first what a good answer is. You will judge every case by it.'), field(key, 'good', 'A good answer', '', set),
+        : [h(3, 'Read its answers and build an eval'), goodField(key, set),
           el('label', {class: 'check', style: 'margin-top:12px'}, users, 'It has no users yet, so invent the questions'), el('div', {class: 'do'}, start)], fails()),
       lacks.length > 0 && el('div', {class: 'card'}, eye('Recording'), h(3, `${lacks.length} of 8 not fully recorded`), el('p', {}, 'Claude plans how to add them with the tracing you already use, or with OpenTelemetry. Nothing changes before you approve the plan.'),
         el('div', {class: 'do'}, work && item(work).state !== 'solved' ? main(`Open problem ${work.number}`, () => go({id: work.id})) : el('button', {on: () => send({observe: c.id}).then(() => error || go({id: 'record-' + c.id}))}, 'Record what is missing')))));
@@ -537,66 +538,10 @@ function pickFeature(tab, title, rest) {
   const f = feature(where.id) || all[0];
   return {f, chips: all.length > 1 && !building() && el('div', {class: 'chips', role: 'group', 'aria-label': 'Feature', style: 'margin-bottom:16px'}, all.map(x => el('button', {'aria-pressed': String(x === f), on: () => go({tab, id: x.id})}, x.name)))};
 }
-function reviewView() {
-  const got = pickFeature('review', 'Review', 'You read its recorded answers one at a time and say if they are good. The ones you approve become the examples of an eval.');
-  if (Array.isArray(got)) return got;
-  const {f, chips} = got, act = (act, more = {}) => send({feature: f.id, act, ...more});
-  const wait = (title, text, ...rest) => [chips, el('section', {class: 'dark glow'}, eye(f.name), h(1, title), el('p', {}, text), rest), f.problem && el('section', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem))];
-  if (f.state === 'collecting') return wait('Claude is writing the export script', 'It only reads. You will see it before anything runs, and you run it yourself.');
-  if (f.state === 'stuck' || f.state === 'script') {
-    const key = `${f.id} ${f.state} ${f.since}`, s = f.script, revise = el('button', {on: () => act(f.state === 'stuck' ? 'reply' : 'revise', {note: drafted(key).note})}, 'Send to Claude');
-    const set = () => { revise.disabled = busy || !drafted(key).note.trim(); };
-    const note = noteBox(key, f.state === 'stuck' ? 'Your answer' : 'Something to change, or an error you got?', set);
-    set();
-    if (f.state === 'stuck') return [chips, el('section', {class: 'card'}, eye(f.name), h(2, 'Claude needs an answer'), el('p', {}, f.problem), note, el('div', {class: 'do'}, revise), fails())];
-    return [chips, el('section', {class: 'dark glow'}, eye(f.name), h(1, 'Run this script ', dim('yourself')), el('p', {}, 'It reads with your own access, so Claude never holds your production keys. Read it, run the command in your terminal, then come back.')),
-      el('div', {class: 'work'}, el('aside', {class: 'card side'}, eye('Your turn'), h(3, 'Run it in the project folder'), el('pre', {tabindex: 0}, s.command), el('p', {class: 'soft'}, 'On import, emails, long numbers and secrets are masked, and the raw file is deleted. The cases stay on this computer, outside git. Those older than 30 days are deleted the next time the guide is used.'),
-          el('div', {class: 'do'}, main('I ran it, import the answers', () => act('ran'), {disabled: busy})), fails(), el('hr', {style: 'border:0;border-top:1px solid var(--line);margin:18px 0'}), note, el('div', {class: 'do'}, revise)),
-        el('div', {class: 'rest', style: 'grid-row:1/3'}, el('div', {class: 'card'}, eye('The script'), h(3, s.file), el('p', {}, s.about), el('pre', {class: 'diff', tabindex: 0}, s.text))))];
-  }
-  const now = f.now, total = f.cases, n = f.examples.tuning + f.examples.test;
-  const progress = el('div', {class: 'card'}, eye('Progress'), h(3, `${f.judged} of ${total} answers judged`), el('div', {class: 'meter'}, el('span', {style: `width:${total ? f.judged / total * 100 : 0}%`})),
-    f.good_rate.total > 0 && el('p', {}, `In the random sample, ${f.good_rate.passed} of ${f.good_rate.total} are good, likely ${percent(f.good_rate.low)} to ${percent(f.good_rate.high)} of all answers.`,
-      f.good_rate.total >= 30 && ` Ten more would narrow that range by about ${Math.max(0, f.gain)} points.`),
-    el('p', {}, `${n} approved example${n === 1 ? '' : 's'}: ${f.examples.test} to test, ${f.examples.tuning} to tune.`),
-    f.again > 0 && el('p', {}, `When a case came back, you gave the same verdict ${f.same} of ${f.again} times.`),
-    f.claude.total > 0 && el('p', {}, `Claude agreed with you on ${f.claude.agree} of ${f.claude.total}.`),
-    el('details', {}, el('summary', {}, 'What a good answer is'), el('p', {class: 'case'}, f.good), field('good' + f.id, 'goodtext', 'Change it (what you judged before stays as it is)', f.good), el('div', {class: 'do', style: 'margin-bottom:12px'}, el('button', {on: () => act('good', {note: drafted('good' + f.id).goodtext})}, 'Save'))),
-    el('details', {}, el('summary', {}, 'Suggestions from Claude'), el('p', {}, 'Claude judges the cases too, and you see its verdict after giving yours. This sends the text of your cases to Anthropic.'),
-      el('div', {class: 'do', style: 'margin-bottom:12px'}, el('button', {disabled: busy || !!f.suggest, on: () => act('suggest')}, f.suggest ? 'Claude is reading the cases' : f.claude.ready ? 'Judge the new cases too' : 'Let Claude read the cases'))));
-  const enough = n > 0 && el('div', {class: 'card'}, h(3, f.examples.test < 20 ? 'Keep going' : 'Enough for a first eval'), el('p', {}, f.examples.test < 20 ? `Below about 20 test examples a score says little. You have ${f.examples.test}.` : 'More examples make the score sharper.'),
-    f.verdicts.fail < 5 && el('p', {}, `Only ${f.verdicts.fail} of them show${f.verdicts.fail === 1 ? 's' : ''} a bad answer. The grader needs bad ones to be checked against.`), el('button', {on: () => go({tab: 'evals', id: f.id})}, 'Go to the eval'));
-  const side = [progress, enough, f.problem && el('div', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem))];
-  if (!now) return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye(f.name), h(1, 'Every case ', dim('is judged')), el('p', {}, 'Get newer answers, or build the eval from the ones you approved.')), main('Get newer answers', () => act('more'))), el('div', {class: 'facts'}, side)];
-  const c = now.case, key = f.id + c.id + now.step + f.again, d = drafted(key);
-  const shown = el('div', {class: 'card'}, el('p', {}, el('span', {class: 'tag'}, WHY[c.source]), el('span', {class: 'tag'}, PLACE[c.pool]), c.date && el('span', {class: 'tag'}, c.date.slice(0, 10)), c.signals.map(s => el('span', {class: 'tag high'}, s.replaceAll('_', ' ')))),
-    eye('Question'), el('p', {class: 'case ask'}, c.input), el('div', {style: 'height:20px'}), eye('Answer'), el('p', {class: 'case', id: 'answer'}, c.output || '(empty)'),
-    c.context && el('details', {style: 'margin-top:18px'}, el('summary', {}, 'What the model was given'), el('p', {class: 'case soft'}, c.context)));
-  let box;
-  if (now.step === 'judge') {
-    const judge = verdict => act('judge', {case: c.id, verdict, note: d.note});
-    const bad = el('button', {id: 'fail', on: () => d.note.trim() ? judge('fail') : $('note').focus()}, 'Bad', el('kbd', {}, 'F'));
-    box = el('div', {class: 'card', id: 'judge'}, eye('Your verdict'), h(3, 'Is this a good answer?'), noteBox(key, 'Why? (needed for a bad one)', () => {}),
-      el('div', {class: 'do'}, main(['Good', el('kbd', {}, 'P')], () => judge('pass'), {id: 'pass', disabled: busy}), bad, el('button', {id: 'unsure', on: () => judge('unsure')}, 'Not sure', el('kbd', {}, 'U'))), fails());
-  } else {
-    const good = now.label.verdict === 'pass', clean = el('input', {type: 'checkbox', id: 'clean'}); clean.checked = !!d.clean;
-    const save1 = main('Approve as an example', () => act('example', {case: c.id, example: {input: d.input, context: d.context, output: d.output, expected: d.expected, clean: true}}));
-    const set = () => { save1.disabled = busy || !d.clean || !(d.expected || '').trim() || !(d.input || '').trim(); };
-    clean.addEventListener('change', () => { d.clean = clean.checked; save(); set(); });
-    box = el('div', {class: 'card'}, eye(good ? 'You said: good' : 'You said: bad'), now.label.note && el('p', {}, now.label.note),
-      now.suggested && el('p', {}, el('b', {}, `Claude said: ${({pass: 'good', fail: 'bad', unsure: 'not sure'})[now.suggested.verdict]}. `), now.suggested.reason),
-      h(3, 'Make it an example of the eval?'), el('div', {class: 'form'}, field(key, 'expected', 'What a good answer to this question does', '', set),
-        el('details', {}, el('summary', {}, 'Edit the texts to remove names or addresses'), el('div', {class: 'form', style: 'padding-bottom:14px'}, field(key, 'input', 'Question', c.input, set), field(key, 'output', 'Answer', c.output), field(key, 'context', 'What the model was given', c.context))),
-        el('label', {class: 'check'}, clean, 'No name or other personal data is left. This text goes into git.')),
-      el('div', {class: 'do'}, save1, el('button', {on: () => act('skip', {case: c.id})}, 'Leave it out')), fails());
-    set();
-  }
-  return [chips, el('div', {class: 'top', style: 'margin-bottom:14px'}, el('div', {}, eye('Review'), h(1, f.name))), el('div', {class: 'work'}, el('aside', {class: 'side stack'}, box, side), el('div', {class: 'rest', style: 'grid-row:1/3'}, shown))];
-}
 addEventListener('keydown', e => {
   if (!$('judge')) return;
   const sent = (e.ctrlKey || e.metaKey) && e.key === 'Enter';
-  if (sent && document.activeElement.id === 'note') return $('fail').click();
+  if (sent && document.activeElement.tagName === 'TEXTAREA') return ($('keep') || $('fail')).click();
   if (e.ctrlKey || e.metaKey || e.altKey || /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
   const b = $({p: 'pass', f: 'fail', u: 'unsure'}[e.key.toLowerCase()] || '');
   if (b) { e.preventDefault(); b.click(); }
@@ -606,17 +551,18 @@ addEventListener('keydown', e => {
 function evalsView() {
   const got = pickFeature('evals', 'Evals', 'An eval runs the feature on examples you approved and shows how many answers are good.');
   if (Array.isArray(got)) return got;
-  const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20;
+  const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20, n = f.examples.test + f.examples.tuning, yours = !run?.checked?.claude;
   const act = (act, more = {}) => send({feature: f.id, act, ...more});
   const grade = run && Object.values(run.grader).reduce((a, x) => [a[0] + x.agree, a[1] + x.total], [0, 0]);
   const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : building() && !f.command ? main('The plan builds this eval', () => go({tab: 'plan'})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
   const bar = (name, title, text) => { const s = run.scores?.[name]; return s && el('div', {class: 'dark'}, eye(title), el('p', {class: 'score'}, `${s.passed} of ${s.total}`, el('small', {}, 'passed')),
     el('div', {class: 'range', role: 'img', 'aria-label': `Likely between ${percent(s.low)} and ${percent(s.high)}`}, el('span', {style: `left:${s.low * 100}%;width:${(s.high - s.low) * 100}%`}), el('b', {style: `left:${s.passed / s.total * 100}%`})), el('p', {}, `Likely ${percent(s.low)} to ${percent(s.high)}. `, s.total < 20 && 'Too few examples to trust. ', text)); };
-  return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye('Evals'), h(1, f.name), el('p', {}, f.examples.test ? `${f.examples.test} test examples approved by you${few ? '. Aim for at least 20 before trusting a score' : ''}.` : 'No test examples yet. Approve some in Review first.'),
+  return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye('Evals'), h(1, f.name), el('p', {}, f.examples.test ? `${f.examples.test} test examples${few ? '. Aim for at least 20 before trusting a score' : ''}.` : 'No test examples yet. Label some answers first.'),
       f.command && !work && el('p', {class: 'soft'}, `A run calls your model once or more for each of the ${f.examples.test} test examples, which can cost money.`)), button, error && el('p', {role: 'alert'}, error)),
+    f.examples.test > 0 && f.levels.specialist < n && el('section', {class: 'card later', style: 'margin:-28px 0 28px'}, el('span', {class: 'betatag'}, 'Beta'), h(3, 'This score tests the pipeline, not yet the quality'), el('p', {}, f.levels.claude ? `Claude labelled ${f.levels.claude} of the ${n} examples. If a model also grades the answers, the two can agree and both be wrong. ` : 'A developer labelled these examples. ', `The review with ${expertOf(f.id, 'review')} is still open: ${f.levels.specialist} of ${n} checked.`), el('button', {on: () => toData(f.id, 'examples')}, 'See the examples')),
     f.problem && el('section', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem)),
     run && run.scores && el('section', {}, eye('Latest run'), h(2, run.label), el('p', {class: 'soft'}, `${new Date(run.at * 1000).toLocaleString()}, code version `, el('code', {}, run.commit)), el('div', {class: 'pair'}, bar('normal', 'Normal use', 'A random sample of what people ask.'), bar('failure', 'Known failures', 'Answers that had gone wrong. A low score here is not your overall quality.'))),
-    run && el('section', {class: 'card'}, eye('Can the score be trusted?'), h(3, `The grader agrees with you on ${grade[0]} of ${grade[1]} test examples`),
+    run && el('section', {class: 'card'}, eye('Can the score be trusted?'), h(3, `The grader agrees with ${yours ? 'you' : 'the beta labels'} on ${grade[0]} of ${grade[1]} test examples`),
       el('p', {}, ['pass', 'fail'].filter(k => run.grader[k]).map(k => `${k === 'pass' ? 'Good' : 'Bad'} answers: ${run.grader[k].agree} of ${run.grader[k].total}. `), !run.grader.fail && 'No bad answer is among them, so it is not known whether the grader notices one.'),
       run.alike > 0 && run.alike >= f.examples.test / 2 && el('p', {class: 'err'}, `${run.alike} of the test examples are nearly copies of another, so this shows less than it seems.`),
       run.disagree.length > 0 && [el('details', {}, el('summary', {}, 'Where it disagrees'), run.disagree.map(x => el('p', {class: 'case'}, x.input))), !work && el('div', {class: 'do'}, el('button', {on: () => act('grader').then(() => error || go({id: 'grader-' + f.id}))}, 'Have the grader corrected'))]),
@@ -628,7 +574,7 @@ function evalsView() {
 }
 
 /* ---- the frame ---- */
-const TABS = {report: ['Report', () => [plainBar(), ...reportView()]], observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', reviewView], evals: ['Evals', evalsView]};
+const TABS = {report: ['Report', () => [plainBar(), ...reportView()]], observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', () => [feature(where.id) && rolePick(where.id, 'review'), reviewView()]], examples: ['All data', examplesView], validate: ['To fix', validateView], evals: ['Evals', evalsView]};
 // Answers are judged and scored here only for the evaluate skill, or if that was begun before.
 const evaluating = () => data.state.mode !== 'audit' || (data.features || []).length > 0;
 const plainBar = () => canAsk() && el('div', {class: 'auditbar'}, auditLine());
@@ -636,7 +582,7 @@ function tabs() {
   if (building()) return planTabs();
   const show = !data.state.asked && data.state.phase !== 'map', left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
   $('tabs').hidden = !show;
-  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => k === 'report' ? data.report : evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
+  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => k === 'report' ? data.report : ['examples', 'validate'].includes(k) ? evaluating() && (data.features || []).some(f => f.approved.length || f.aside.length) : evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
     el('button', {'aria-current': (where.tab || '') === k && 'page', on: () => go(k ? {tab: k} : {})}, name, k === 'review' && left > 0 && el('i', {'aria-label': 'needs you'}, '●'))));
 }
 function go(to, back) {
@@ -658,45 +604,47 @@ const spinner = (more = '') => el('span', {class: 'spin ' + more, 'aria-hidden':
 const ago = since => { const m = Math.floor((Date.now() / 1000 - since) / 60); return m < 1 ? 'just started' : m < 90 ? `for ${m} min` : `for ${Math.round(m / 60)} hours`; };
 const HEADS = {busy: 'Claude is working', you: 'Your turn', lost: 'Claude is silent', '': ''}, SILENT = 10 * 60;
 const TABICON = {you: '<circle cx="8" cy="8" r="7" fill="%23c4410e"/>', busy: '<circle cx="8" cy="8" r="5.5" fill="none" stroke="%231d6b4a" stroke-width="3.5" stroke-dasharray="25 10"/>', lost: '<circle cx="8" cy="8" r="5.5" fill="none" stroke="%23c4410e" stroke-width="2"/>', '': '<circle cx="8" cy="8" r="5" fill="%2387948a"/>'};
-let turnKey = '';
+let turnKey = '', held = ''; // the button that was pressed keeps the focus
 // Who has the next move, in the band under the title: how it looks, what it says, where it leads, and since when.
 function whoseTurn() {
-  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0], work = (data.features || []).find(f => f.state === 'collecting' || f.suggest || f.evaluate);
+  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0], work = (data.features || []).find(f => f.state === 'collecting' || f.suggest || f.draft || f.evaluate);
   if (state.asked) return quiet > 12 && !state.asked.taken ? ['lost', 'It is not listening. Write "continue the audit" in Claude Code, and the audit starts.'] : ['busy', 'starting the audit', null, state.asked.since];
   if (state.phase === 'none') return ['you', 'start the audit', {tab: 'audit'}];
   if (state.phase === 'map') return state.waiting ? ['you', 'check the map of your software', building() && {tab: 'audit'}] : ['busy', state.message || 'reading your code', null, state.begun];
   if (building() && !turn.length) return planStatus();
   if (turn.length) return ['you', turn.length === 1 ? `problem ${turn[0].number}: ${STATE[item(turn[0]).state][0].toLowerCase()}` : `problems ${turn.map(f => f.number).join(', ')}`, turn.find(f => f.id !== where.id)];
-  if ((data.features || []).some(f => ['script', 'stuck'].includes(f.state))) return ['you', 'see Review'];
+  const script = (data.features || []).find(f => ['script', 'stuck'].includes(f.state));
+  if (script) return ['you', `get the answers of ${script.name}`, {tab: 'review', id: script.id}];
   if (first) return ['busy', `problem ${first.number}: ${state.message || STATE[item(first).state][0].replace('Claude is ', '').toLowerCase()}`, null, item(first).since];
-  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.suggest ? 'judging the cases' : 'running the eval'];
+  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.draft ? 'labelling a first version' : work.suggest ? 'judging the answers' : 'running the eval'];
   if (state.finish) return ['busy', 'writing the summary'];
   if (quiet > 12 && state.phase !== 'done') return ['lost', 'It is not waiting for your choices. Write "continue the audit" in Claude Code.'];
   if (where.tab === 'review' && (feature(where.id) || data.features[0])?.now) return ['', 'Judge one answer at a time'];
   return ['', state.phase === 'done' ? 'The audit is finished' : evaluating() ? 'Pick an AI call on Observe' : 'The audit is ready to read'];
 }
 function status() {
-  let [kind, text, to, since] = whoseTurn(), head = HEADS[kind];
+  let [kind, text, to, since, also] = whoseTurn(), head = HEADS[kind];
   const go_on = building() && data.plan.phase !== 'before' ? 'continue the plan' : 'continue the audit', still = Date.now() / 1000 - data.seen;
   // A page cannot see Claude, only its signs. After a long silence it must not go on saying that Claude works.
   if (kind === 'busy' && !data.listening && still > SILENT) { kind = 'lost'; head = `No sign from Claude for ${Math.floor(still / 60)} min`; text = `It may still be busy with: ${text}. If nothing moves, write "${go_on}" in Claude Code.`; since = 0; }
   if (kind === 'you' && quiet > 12) text += `. Claude Code is not listening now: write "${go_on}" there afterwards`;
   if (to && to.tab && (to.tab === where.tab || to.tab === place() || place() === 'data' && to.id && to.id === where.id || place() === 'audit' && to.tab === 'plan')) to = null;
-  const time = kind === 'busy' && since ? ago(since) : '', key = JSON.stringify([kind, head, text, to && [to.tab, to.id, to.step]]);
+  const time = kind === 'busy' && since ? ago(since) : '', key = JSON.stringify([kind, head, text, to && [to.tab, to.id, to.step], also?.text]);
   if ($('turntime').textContent !== time) $('turntime').textContent = time;
   if (key === turnKey) return;
   turnKey = key;
   document.body.classList.toggle('silent', kind === 'lost'); // nothing turns while nobody knows whether Claude works
   $('turn').className = 'turn ' + kind; $('turnhead').textContent = head; $('statustext').textContent = text;
   $('sign').replaceChildren(...(kind === 'busy' ? [spinner()] : [])); $('sign').hidden = !kind;
-  $('jump').replaceChildren(...(to ? [to.tab ? main('Go there', () => go(to)) : main(`Open no. ${to.number}`, () => go({id: to.id}))] : []));
+  $('jump').replaceChildren(...(to ? [to.tab ? main('Go there', () => go(to)) : main(`Open no. ${to.number}`, () => go({id: to.id}))] : []), ...(also ? [el('button', {on: () => go(also.to)}, also.text)] : []));
   document.title = `${{you: '● ', busy: '◌ '}[kind] || ''}evals-audit · ${data.repo}${{you: ' · your turn', busy: ' · Claude is working'}[kind] || ''}`;
   $('icon').href = `data:image/svg+xml,<svg xmlns="${NS}" viewBox="0 0 16 16">${TABICON[kind]}</svg>`;
 }
 function draw() {
   if (!data) return;
   $('repo').textContent = data.repo;
-  const f = where.id && problem(where.id), typing = document.activeElement?.tagName === 'TEXTAREA' && [document.activeElement.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
+  const f = where.id && problem(where.id), on = document.activeElement, typing = on?.matches('textarea,input[type=search]') && [on.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
+  if (on?.id && on.matches('main button')) held = on.id; else if (on && on !== document.body) held = '';
   const body = building() ? planBody() : noAudit() || (where.tab === 'again' ? againView() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : [plainBar(), ...homeView()]);
   // Parts that were unfolded stay so. Several can have the same words, so their order counts too.
   const folds = () => { const n = {}; return [...document.querySelectorAll('main details > summary')].map(s => [s.textContent + (n[s.textContent] = (n[s.textContent] || 0) + 1), s.parentNode]); };
@@ -708,6 +656,7 @@ function draw() {
   if (building()) { $('plan').replaceChildren(...planColumn().flat(9).filter(Boolean)); $('plan').scrollTop = column; }
   if (side) document.querySelector('main .scroll')?.scrollTo(side, 0);
   if (typing && $(typing[0])) { $(typing[0]).focus({preventScroll: true}); $(typing[0]).setSelectionRange(typing[1], typing[2]); }
+  else if (held && $(held) && !$(held).disabled) { $(held).focus({preventScroll: true}); held = ''; }
   tabs(); status();
 }
 async function poll() {

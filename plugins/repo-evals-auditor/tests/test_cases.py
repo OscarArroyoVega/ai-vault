@@ -134,7 +134,9 @@ def test_from_observing_to_a_scored_eval(repo, problems):  # noqa: F811
     script = repo / ".repo-audit/export/pay-chat.py"
     script.parent.mkdir()
     script.write_text("print('hi')")
-    shown = guide("script", repo, "reads the log", "--feature", "pay-chat", "--file", ".repo-audit/export/pay-chat.py", "--", "python3", "x y.py")
+    command = ("--feature", "pay-chat", "--file", ".repo-audit/export/pay-chat.py")
+    assert "--says" in guide("script", repo, "reads the log", *command, "--", "python3", "x y.py").stderr  # how would the person know that it worked?
+    shown = guide("script", repo, "reads the log", *command, "--says", "45 answers saved", "--", "python3", "x y.py")
     assert shown.returncode == 0, shown.stderr
     assert page.data()["features"][0]["script"]["command"] == "python3 'x y.py'"
     assert "run the script first" in page.answer(feature="pay-chat", act="ran")[1]["error"]
@@ -187,6 +189,10 @@ def test_recorded_answers_stay_out_of_the_conversation(feature):
     assert denied("Read", file_path=cases) and denied("Bash", command="cat .repo-audit/cases/pay-chat/cases.jsonl")
     assert denied("Read", file_path=".repo-audit/export/pay-chat.jsonl")
     assert not denied("Read", file_path=".repo-audit/export/pay-chat.py") and not denied("Bash", command="ls")
+    feature.update(draft=1)  # the person asked for a first version, which needs the texts too
+    assert not denied("Read", file_path=cases)
+    feature.update(draft=None)
+    assert denied("Read", file_path=cases)
     feature.update(suggest=1)
     assert not denied("Read", file_path=cases) and denied("Bash", command="cat .repo-audit/export/pay-chat.jsonl")
 
