@@ -24,9 +24,11 @@ Tracing and evals that the person asked for on the page, in that order:
 
 Recorded answers of one AI feature, judged by the person and turned into an eval:
     guide.py observe <repo>                       show .repo-audit/observe.json: what each AI call records
-    guide.py script <repo> "<what it reads>" --feature F --file PATH -- <command>
+    guide.py script <repo> "<what it reads>" --feature F --file PATH --says "<last line it prints>" -- <command>
                                                   show the export script, which only the person runs
     guide.py suggested <repo> --feature F         take Claude's verdicts from .repo-audit/suggested/F.jsonl
+    guide.py drafted <repo> (--feature F | --list L)
+                                                  take them as the first version, a beta that a person checks later
     guide.py evaluate <repo> --feature F --label "<text>" [--recorded-only] [--folder evals/F] -- <command>
                                                   write the approved examples, check the grader, score the app
     guide.py examples <repo> --feature F          count the approved examples and say where the tuning ones are
@@ -61,14 +63,16 @@ from build_report import build, improvements
 from cases import Bad, Feature, features, lines, rewrite
 from check_findings import for_app
 from find_llm_calls import redact
+from phoenix import calls
 from plan import Plan
+from sheets import Sheet, sheets
 from store import load, patient, read, utf8, write
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parent / "ui/guide.html"
 FILES = {f"/fonts/{font.name}": (font, "font/woff2") for font in (HERE.parent / "ui/fonts").glob("*.woff2")} | {
-    "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
-PAGE_VERSION = 5  # a page that is still open from an older version of the plugin is replaced
+    "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/data.js": (HERE.parent / "ui/data.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
+PAGE_VERSION = 6  # a page that is still open from an older version of the plugin is replaced
 # What the audit found is only read. The person can say that something is not a problem, and take that back.
 FOUND = {"open": {"no": "no"}, "later": {"no": "no"}, "no": {"back": "open"}}
 # Work the person asked for: tracing, an eval, a grader. Where it can be, and what is possible there. The value is the next place.
@@ -207,14 +211,34 @@ class Guide:
     # ---- what the page shows -------------------------------------------------
 
     def bundle(self) -> dict:
-        beat, findings, items = self.dir / "listening", read(self.file("problems"), {}).get("findings", []), self.items()
+        beat, findings, items, state = self.dir / "listening", read(self.file("problems"), {}).get("findings", []), self.items(), self.state()
         shown = self.file("problems").is_file()
-        return {"page": PAGE_VERSION, "repo": self.repo.name, "state": self.state(), "map": read(self.file("map")),
+        return {"page": PAGE_VERSION, "repo": self.repo.name, "folder": str(self.repo), "state": state, "map": read(self.file("map")),
                 "findings": [f | {"app": for_app(f)} for f in findings], "items": items, "improve": improvements(self.audit, findings, items),
-                "observe": read(self.file("observe")), "features": [f.view() for f in features(self.repo)], "plan": self.plan.view(),
+                "observe": read(self.file("observe")), "features": [f.view(self.role(state)) for f in features(self.repo)], "plan": self.plan.view(),
+                "lists": [s.view() for s in sheets(self.repo)], "role": self.role(state), "pending": self.pending(),
                 "listening": beat.is_file() and time.time() - beat.stat().st_mtime < 6, "seen": self.seen(),
                 "report": load(self.audit / "report.md") if shown else "", "audited": self.audited() if shown else 0,
                 "mapped": (read(self.file("mapanswer")) or {}).get("ok") is True}
+
+    @staticmethod
+    def role(state: dict) -> str:
+        """Who sits at the page and checks data: a developer, or somebody who knows the subject."""
+        return state.get("role", "developer")
+
+    def pending(self) -> list[dict]:
+        """Data that is still a beta: only Claude or a developer checked it, so a specialist still has to."""
+        experts, out = self.plan.experts(), []
+        for tab, thing, name in [*(("review", f, f.info["name"]) for f in features(self.repo)), *(("list", s, s.data["title"]) for s in sheets(self.repo))]:
+            levels = thing.levels()
+            if (total := sum(levels.values())) > levels["specialist"]:
+                out.append({"tab": tab, "id": thing.id, "name": name, "done": levels["specialist"], "total": total, "claude": levels["claude"], "expert": experts.get(thing.id, "")})
+        return out
+
+    def recorded(self) -> dict:
+        """The recorded calls, read from Phoenix on this computer for the page. Claude never gets them."""
+        plan = self.plan.view() or {}
+        return calls(plan.get("viewer") or "", plan.get("project") or "")
 
     def audited(self) -> float:
         """When the audit on the page was made."""
@@ -385,7 +409,7 @@ class Guide:
                 raise Bad("write what a good answer is first")
             return feature.update(name=call["name"], file=call["file"], line=call["line"], quote=call["quote"], good=str(body["good"]).strip()[:4000],
                                   made=body.get("made") is True, state="collecting", since=time.time(), note=note)
-        info = feature.info
+        info, by = feature.info, self.role(self.state())
         state = info["state"]
         if act == "good" and note:
             feature.update(good=note)
@@ -396,13 +420,27 @@ class Guide:
         elif act == "more" and state == "ready":
             feature.update(state="script")
         elif act == "judge" and state == "ready":
-            feature.judge(body.get("case"), body.get("verdict"), note)
+            feature.judge(body.get("case"), body.get("verdict"), note, by)
+        elif act == "reopen" and state == "ready":
+            feature.reopen(body.get("case"))
+        elif act == "review" and state == "ready":
+            feature.review(body.get("case"), body.get("verdict"), note, body.get("example") or {}, by)
+        elif act == "clean" and state == "ready":
+            feature.confirm_clean()
+        elif act == "draft" and state == "ready":
+            if not feature.open(feature.cases()):
+                raise Bad("every answer has a verdict already")
+            feature.update(draft=time.time(), problem="")
+        elif act == "drop" and state in ("script", "stuck"):
+            if key in ((self.plan.data or {}).get("calls") or []) and not (feature.cases() or feature.examples()):
+                raise Bad("your plan needs these answers. Skip that part of the plan instead")
+            feature.drop()
         elif act == "example" and state == "ready":
             feature.decide(body.get("case"), body.get("example") or {})
         elif act == "skip" and state == "ready":
             feature.decide(body.get("case"), None)
         elif act in ("edit", "remove") and state == "ready":
-            feature.change(body.get("case"), (body.get("example") or {}) if act == "edit" else None, note)
+            feature.change(body.get("case"), (body.get("example") or {}) if act == "edit" else None, note, by)
         elif act == "suggest" and state == "ready":
             feature.update(suggest=time.time(), problem="")
         elif act == "evaluate" and state == "ready":
@@ -448,8 +486,13 @@ class Guide:
                 waiting.append((info["since"], feature.id, base | {"do": "collect", "made": info["made"], "note": info["note"]}))
             if info.get("suggest"):
                 waiting.append((info["suggest"], feature.id, base | {"do": "suggest"}))
+            if info.get("draft"):
+                waiting.append((info["draft"], feature.id, base | {"do": "draft"}))
             if info.get("evaluate"):
                 waiting.append((info["evaluate"], feature.id, base | {"do": "evaluate", "command": info["command"]}))
+        for sheet in sheets(self.repo):
+            if (data := sheet.data).get("draft"):
+                waiting.append((data["draft"], sheet.id, {"do": "draft", "list": sheet.id, "question": data["question"], "file": data["file"], "rows": [r for r in data["rows"] if not data["marks"].get(r["id"])]}))
         if waiting:
             _, key, item = min(waiting, key=lambda w: w[:2])
             if "do" in item:
@@ -522,6 +565,7 @@ class Guide:
     def record(self, body: dict, source: str) -> None:
         self.take(body, source)
         self.report()
+        self.plan.refresh()
 
     def take(self, body: dict, source: str) -> None:
         note = str(body.get("note") or "").strip()[:4000]
@@ -542,6 +586,11 @@ class Guide:
                 raise Bad("there is no audit yet" if state["phase"] == "none" else "the problems are not ready yet")
             if body.get("plan"):
                 return self.plan.record(body, note)
+            if body.get("role") in ("developer", "specialist"):
+                return self.update(role=body["role"])
+            if body.get("list"):
+                Sheet(self.repo, body["list"]).record(body.get("act"), body, note, self.role(state))
+                return self.update(finish=False)
             if (body.get("observe") or body.get("act") == "start") and state.get("mode") == "audit" and (self.plan.data or {"phase": "audit"})["phase"] == "audit":
                 raise Bad("the audit only reads. The implement skill builds tracing, datasets and evals")
             if body.get("feature"):
@@ -604,12 +653,14 @@ def make_handler(guide: Guide, key: str, seen: list):
             if self.path in FILES:
                 file, kind = FILES[self.path]
                 return self.reply(200, file.read_bytes(), kind)
-            if self.path != "/data":
+            if self.path not in ("/data", "/calls"):
                 return self.reply(404, b"{}")
             if not self.allowed():
                 return self.reply(403, b"{}")
             seen[0] = time.time()
-            body = json.dumps(guide.bundle(), sort_keys=True)
+            if self.path == "/calls":
+                return self.reply(200, json.dumps(guide.recorded()).encode())
+            body = json.dumps(guide.bundle())  # in the order it was written: the texts of a row are read in that order
             version = hashlib.sha256(body.encode()).hexdigest()[:16]
             self.reply(200, json.dumps({"version": version, "data": json.loads(body)}).encode())
 
@@ -784,7 +835,9 @@ def show_script(guide: Guide, args) -> None:
         raise Bad("nobody asked for this script")
     if not path.is_file() or not args.command[1:] or not args.text:
         raise Bad("script needs a text, --file and the command after --")
-    feature.update(state="script", problem="", script={"file": args.file, "text": path.read_text(encoding="utf-8"),
+    if not (args.says or "").strip():
+        raise Bad("say with --says what the script prints when it worked, so that the person can compare")
+    feature.update(state="script", problem="", script={"says": args.says.strip()[:300], "file": args.file, "text": path.read_text(encoding="utf-8"),
                                                        "about": args.text, "command": shlex.join(args.command[1:])})
 
 
@@ -801,6 +854,21 @@ def take_suggestions(guide: Guide, key: str) -> None:
     path.unlink()
 
 
+def take_draft(guide: Guide, feature: str, sheet: str) -> None:
+    """Claude's verdicts as the first version of a dataset or a list, if the person asked for one."""
+    thing = Sheet(guide.repo, sheet) if sheet else Feature(guide.repo, feature)
+    if not (thing.data if sheet else thing.info).get("draft"):
+        raise Bad("the person did not ask for a first version")
+    path = guide.audit / f"suggested/{thing.id}.jsonl"
+    if not (rows := lines(path)):
+        raise Bad(f"write the verdicts to {path.relative_to(guide.repo).as_posix()} first")
+    with guide.locked():
+        done = thing.draft(rows)
+        thing.update(draft=None)
+    path.unlink()
+    print(f"{done} verdicts are recorded as a beta, made by Claude.")
+
+
 def evaluate(guide: Guide, args) -> None:
     feature = Feature(guide.repo, args.feature)
     command = args.command[1:]
@@ -815,7 +883,7 @@ def evaluate(guide: Guide, args) -> None:
     feature.update(evaluate=None, command=command, problem="")
     tuning = {e["id"] for e in feature.examples() if e["split"] == "tuning"}
     # Totals only for the test examples; the tuning ones may be read and worked on.
-    print(json.dumps({"grader agrees with the person": {"on test examples": run["grader"], "on tuning examples": run["tuning"]},
+    print(json.dumps({"the test examples were checked last by": run["checked"], "grader agrees with them": {"on test examples": run["grader"], "on tuning examples": run["tuning"]},
                       "tuning examples where it disagrees": [i for i in run["disagree"] if i in tuning],
                       "test examples that are near-copies of another": run["alike"], "scores": run.get("scores")}, indent=1))
 
@@ -852,7 +920,7 @@ def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["open", "say", "ask", "problems", "next", "plan", "run", "change",
-                                           "undone", "stuck", "done", "examples", "observe", "script", "suggested", "evaluate", "answer", "close", "serve"])
+                                           "undone", "stuck", "done", "examples", "observe", "script", "suggested", "drafted", "evaluate", "answer", "close", "serve"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--new", action="store_true")
@@ -865,6 +933,8 @@ def main() -> int:
     parser.add_argument("--label")
     parser.add_argument("--feature")
     parser.add_argument("--file")
+    parser.add_argument("--list")
+    parser.add_argument("--says")
     parser.add_argument("--folder")
     parser.add_argument("--recorded-only", action="store_true")
     parser.add_argument("--should-fail", action="store_true")
@@ -903,6 +973,8 @@ def main() -> int:
             show_script(guide, args)
         elif args.action == "suggested":
             take_suggestions(guide, args.feature)
+        elif args.action == "drafted":
+            take_draft(guide, args.feature, args.list)
         elif args.action == "examples":
             print(json.dumps(Feature(guide.repo, args.feature).outline(), indent=1))
         elif args.action == "evaluate":
@@ -921,7 +993,7 @@ def main() -> int:
             if args.feature:
                 feature = Feature(guide.repo, args.feature)
                 asked = feature.info["state"] == "collecting"
-                feature.update(problem=args.text, suggest=None, evaluate=None, **({"state": "stuck"} if asked else {}))
+                feature.update(problem=args.text, suggest=None, draft=None, evaluate=None, **({"state": "stuck"} if asked else {}))
                 return 0
             before = guide.items().get(args.finding, {}).get("state")
             guide.move(args.finding, tuple(JOBS), state="stuck", question=args.text, **{"from": before})
@@ -930,6 +1002,7 @@ def main() -> int:
                 guide.update(message=args.text, **({"phase": "done", "finish": False} if args.action == "done" else {}))
         if args.action != "say":
             guide.report()
+            guide.plan.refresh()
         if args.action in ("observe", "script", "problems", "plan", "change", "stuck"):
             print("Shown to the person.")
         return 0

@@ -32,8 +32,9 @@ def main() -> None:
         if found := PRIVATE.search(asked):
             root = next((p for p in (Path(event.get("cwd", ".")), Path(event.get("cwd", ".")) / asked.split("/.repo-audit/")[0].split()[-1]) if (p / ".repo-audit").is_dir()), None)
             info = root / ".repo-audit/cases" / (found[3] or "") / "feature.json" if root else None
-            if not (info and info.is_file() and json.loads(info.read_text(encoding="utf-8")).get("suggest")):
-                deny("These are recorded answers of real people. Claude reads them only after the person asks for suggestions on the page.")
+            known = json.loads(info.read_text(encoding="utf-8")) if info and info.is_file() else {}
+            if not (known.get("suggest") or known.get("draft")):
+                deny("These are recorded answers of real people. Claude reads them only after the person asks on the page for suggestions or for a first version.")
         return
     name = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not name:

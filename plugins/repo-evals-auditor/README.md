@@ -42,7 +42,11 @@ A new audit replaces the one on the page. The earlier reports are kept in `.repo
 
 - **Audit**: the button to run it, then the summary, the diagram, what was found, the report, what each AI call records and the improvement report.
 - **Plan**: you choose which gaps to close and answer a few questions, one at a time. Claude writes the plan and draws it on your own systems: where it acts, how a call gets recorded and where you read it, which part each test checks, and how a score comes about. Then you approve it, or ask for changes. After that it goes step by step: each step says what it installs, runs and changes, and waits for you to start it. At the end of a step you see the changes and the results, and keep it, ask for changes or undo it.
-- **Data**: you annotate answers, correct examples, see what is wrong with the dataset, and see the score.
+- **Data**: you label answers, with what the model was given beside each one. You check lists that Claude wrote, row by row, and send corrections back. You read the recorded calls, correct anything you said before, and see the score.
+
+Parts of the plan that need your eyes on data are yellow, in the column and in the diagrams. Each one says why the data is needed, with a small diagram of what is built on it, what to do step by step, where, and how right and wrong look.
+
+The first data is a **beta**. A developer can label it, or Claude if you ask for it, and that is enough to build and try everything. Until somebody who knows the subject has checked it, the data and its score are marked as beta, and "Waits for a specialist" stays in the column. For the review, switch the Data tab to "Specialist" and sit down together: the specialist judges first and sees the earlier verdict only afterwards.
 
 The first step is the setup: OpenTelemetry, and [Arize Phoenix](https://arize.com/docs/phoenix) to look at the recorded calls, in Docker or as a local program, as you choose. You can also keep the tracing you have, or use a Phoenix that already runs. A check turns green only when a command really gave the right result, when you ticked it, or when your own data reached the number. The plan is also a list in `.repo-audit/plan.md`.
 
@@ -52,13 +56,13 @@ For a bug that the audit found, the plan can add a test that shows it. That test
 
 The work goes to a new branch, one commit for each part. Nothing is pushed or merged. You can also answer in the chat, for example when Claude Code runs on another machine. If Claude Code was closed, write "continue the audit", or "continue the plan".
 
-It does not yet add new user answers to a dataset by itself, or compare prompts and models.
+It does not yet add new user answers to a dataset by itself, compare prompts and models, or send the data to a specialist on another computer.
 
 ### Only one feature
 
-`/repo-evals-auditor:evaluate` goes straight to one AI feature, without a whole plan. The page then has two more places:
+`/repo-evals-auditor:evaluate` goes straight to one AI feature, without a whole plan. The page then has more places:
 
-- **Review**: you read recorded answers one at a time and say good, bad or not sure. The ones you approve become examples, split into tuning and test.
+- **Review**: you read recorded answers one at a time and say good, bad or not sure. The ones you approve become examples, split into tuning and test. **All data** and **To fix** let you find and correct them later.
 - **Evals**: your app scored on the test examples, with the likely range, normal use and known failures apart, and how often the grader agrees with you.
 
 ## How it works
@@ -82,8 +86,9 @@ While the audit part runs, a hook blocks file edits outside `.repo-audit/`. Shel
 - Claude writes a script that only reads your data. You read it and run it yourself, so the plugin never holds your production keys.
 - On import, emails, long numbers and secrets are masked and the raw file is deleted. **Names and addresses are not recognised**: you remove them and confirm it before an example goes into git.
 - Cases stay in `.repo-audit/cases/`, outside git. Those older than 30 days are deleted the next time the guide is used, not by a timer.
-- Claude does not read cases unless you ask for its suggestions. A hook blocks the plain ways to open them; it cannot catch every shell command. Adding a failed example to the improvement report also shows Claude that case, and approved tuning examples are open to it.
+- Claude does not read cases unless you ask for its suggestions or for a first version of the labels. Examples that it made from answers of real users stay out of git until you have read them for names. A hook blocks the plain ways to open them; it cannot catch every shell command. Adding a failed example to the improvement report also shows Claude that case, and approved tuning examples are open to it.
 - A test example that you add to the improvement report moves to the tuning side, because it cannot measure its own fix.
+- The list of recorded calls goes from Phoenix on your computer to the page. Claude does not see it.
 - One case in ten comes back without its label, to see if you agree with yourself.
 
 ## Checking the auditor

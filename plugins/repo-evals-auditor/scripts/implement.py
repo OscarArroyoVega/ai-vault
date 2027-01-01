@@ -19,6 +19,9 @@ During an approved step:
     implement.py built <repo> --substep STEP/SUBSTEP --summary "<text>" (--commit SHA | --no-change)
              [--later "<text>"]                   a substep is finished; --later is what other substeps must know
                                                   and cannot see in the code, such as a port or a command that works
+    implement.py prepared <repo> --substep STEP/SUBSTEP [--commit SHA]
+                                                  a part of the person is ready for them: takes .repo-audit/implement/prepared.json
+                                                  with the guide, and the list to check; the commit is for a corrected list
     implement.py stuck <repo> "<question>" (--substep STEP/SUBSTEP | --step STEP)
                                                   ask the person something before going on
     implement.py undone <repo> --step STEP        a step was undone as asked
@@ -75,7 +78,7 @@ def take_found(guide: Guide, path: str) -> None:
 def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "diagram", "show", "say", "run", "built", "stuck", "undone", "found", "done", "answer", "close"])
+    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "diagram", "show", "say", "run", "built", "prepared", "stuck", "undone", "found", "done", "answer", "close"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--no-browser", action="store_true")
@@ -144,6 +147,9 @@ def main() -> int:
                 plan.show_diagram()
             elif args.action == "built":
                 plan.built(args.substep, args.summary, change, args.later)
+            elif args.action == "prepared":
+                plan.prepared(args.substep, read(guide.audit / "implement/prepared.json") or {}, change)
+                (guide.audit / "implement/prepared.json").unlink(missing_ok=True)
             elif args.action == "stuck":
                 plan.stuck(args.substep or args.step, args.text)
             elif args.action == "found":
@@ -156,10 +162,11 @@ def main() -> int:
                 guide.update(message=args.text if args.action == "say" else "")
             if args.action != "say":
                 guide.report()
-        if args.action == "built":
+                plan.refresh()
+        if args.action in ("built", "prepared"):
             left = subprocess.run(["git", "-C", guide.repo, "status", "--porcelain"], capture_output=True, text=True).stdout
             print("Recorded." + (f" These files are changed but not committed:\n{left}" if left.strip() else ""))
-            print(f"Go on with {after}, which is small too: run 'job' again." if (after := plan.goes_on(args.substep)) else
+            print(f"Go on with {after}, which is small too: run 'job' again." if args.action == "built" and (after := plan.goes_on(args.substep)) else
                   "A helper stops here and reports. The next work gets a new helper with a clean context.")
         elif args.action != "say":
             print("Shown to the person.")

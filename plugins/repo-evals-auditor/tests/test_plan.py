@@ -24,8 +24,11 @@ def implement(*args):
     return subprocess.run([sys.executable, SCRIPTS / "implement.py", *map(str, args)], capture_output=True, text=True, timeout=30, encoding="utf-8")
 
 
+GUIDE = {"task": "other", "why": "It has to work on your computer.", "steps": ["Open the page."]}
+
+
 def sub(name="one", who="claude", by="command", **more):
-    return {"id": name, "title": name, "who": who, "what": "w", "checks": [{"id": "c", "label": "It works", "by": by}]} | more
+    return {"id": name, "title": name, "who": who, "what": "w", "checks": [{"id": "c", "label": "It works", "by": by}]} | ({"guide": GUIDE} if who == "you" else {}) | more
 
 
 def a_plan(**more):
@@ -133,7 +136,7 @@ def test_the_site_opens_on_a_finished_audit_only(repo):  # noqa: F811
     assert "No plan yet" in implement("show", repo).stdout
     base = opened.stdout.split("open at ")[1].split("#")[0]
     from test_guide import WEB
-    for name, kind in (("plan.js", "text/javascript"), ("diagram.js", "text/javascript"), ("plan.css", "text/css")):
+    for name, kind in (("plan.js", "text/javascript"), ("data.js", "text/javascript"), ("diagram.js", "text/javascript"), ("plan.css", "text/css")):
         with WEB.open(base + name, timeout=5) as reply:
             assert reply.headers["Content-Type"].startswith(kind) and len(reply.read()) > 1000
 

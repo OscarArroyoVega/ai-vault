@@ -1,7 +1,6 @@
-/* The implementation: the plan in the left column, and the tabs Audit, Plan and Data.
+/* The implementation: the plan in the left column, and the tabs Audit and Plan. The tab Data is in data.js.
    It uses the helpers and views of guide.html, which loads this file first and draws with it once a plan was started. */
 const building = () => !!(data && data.plan);
-const DATA_TABS = {review: 'Annotate', examples: 'Examples', validate: 'Validation', evals: 'Score'};
 const PHASES = {before: 'After the audit', audit: 'Read the audit', asking: 'Your decisions', planning: 'Claude is writing it', approve: 'A draft for you', work: '', done: 'Finished'};
 const PSTATE = {draft: ['Draft', ''], todo: ['Later', 'off'], ready: ['Ready to start', 'you'], replanning: ['Being changed', 'busy'], doing: ['Claude is working', 'busy'],
   undoing: ['Being undone', 'busy'], stuck: ['Question for you', 'you'], review: ['Check the result', 'you'], done: ['Done', 'good'], skipped: ['Skipped', 'off']};
@@ -10,16 +9,14 @@ const steps = () => data.plan.steps;
 const active = () => steps().find(s => !['todo', 'done', 'skipped', 'draft'].includes(s.state));
 const chosen = () => steps().find(s => s.id === where.step) || active() || steps()[0];
 const green = c => c.state === 'ok' || c.state === 'waived';
-const onYou = p => p.who === 'you' && !p.ready;
+// A part of the person begins once Claude has made it ready.
+const onYou = p => p.who === 'you' && !p.ready && !p.making;
 // The part that Claude is busy with now, and since when.
 const atWork = s => s && s.state === 'doing' && !mineNow(s) ? s.substeps.find(x => !x.ready) : null;
 const startedAt = s => Math.max(s.since || 0, ...s.substeps.map(x => x.ready || x.note ? x.since || 0 : 0));
 const tell = (plan, more = {}) => send({plan, ...more});
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const callName = id => data.plan.names[id] || id;
-// The part of the data that needs the person first: answers to judge, then faults to correct.
-const dataTab = id => !feature(id)?.now && feature(id)?.report.some(r => r.level === 'error') ? 'validate' : 'review';
-const toData = (id, tab = dataTab(id)) => go({tab, id});
 
 /* ---- the column on the left, always there ---- */
 const unfolded = new Map();
@@ -37,9 +34,11 @@ function planColumn() {
       const busy = s === now && PSTATE[s.state][1] === 'busy' && !mineNow(s), mine = s === now && !busy, doing = atWork(s);
       const kind = s.state === 'draft' ? 'draft' : s === now ? 'cur ' + (busy ? 'busy' : 'you') : s.state;
       return el('li', {class: kind}, el('button', {class: 'pline', 'aria-current': s === current && 'step', 'aria-expanded': String(!!open), on: () => { unfolded.set(s.id, where.tab === 'plan' && s === current ? !open : true); go({tab: 'plan', step: s.id}); }},
-          el('span', {class: 'pnum'}, s.state === 'done' ? '✓' : s.number, busy && spinner()), el('span', {}, s.title, el('small', {}, s.state === 'done' || s.state === 'skipped' ? PSTATE[s.state][0] : `${good} of ${plural(checks.length, 'check')}`, busy && ' · Claude is working', mine && ' · your turn'))),
-        open && el('ol', {class: 'psubs'}, s.substeps.map((x, i) => el('li', {class: 'psub' + (x === doing ? ' busy' : s === now && x === mineNow(s) ? ' you' : '')}, x === doing ? el('span', {class: 'here'}, spinner(), 'Claude is working here') : s === now && x === mineNow(s) && el('span', {class: 'here'}, 'Your turn'), el('b', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'soft'}, ' (you)')), el('ul', {class: 'pchecks'}, x.checks.map(c => pcheck(c)))))));
+          el('span', {class: 'pnum'}, s.state === 'done' ? '✓' : s.number, busy && spinner()), el('span', {}, s.title, el('small', {}, s.state === 'done' || s.state === 'skipped' ? PSTATE[s.state][0] : `${good} of ${plural(checks.length, 'check')}`, busy && ' · Claude is working', mine && ' · your turn')), s.substeps.some(isData) && el('span', {class: 'datamark', role: 'img', 'aria-label': 'has data for you to check', title: 'Has data for you to check'})),
+        open && el('ol', {class: 'psubs'}, s.substeps.map((x, i) => el('li', {class: 'psub' + (isData(x) ? ' data' : '') + (x === doing ? ' busy' : s === now && x === mineNow(s) ? ' you' : '')}, x === doing ? el('span', {class: 'here'}, spinner(), x.making === 'prepare' ? 'Claude gets it ready for you' : x.making ? 'Claude corrects your list' : 'Claude is working here') : s === now && x === mineNow(s) && el('span', {class: 'here'}, 'Your turn'), el('b', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'soft'}, ` (you${TASK[taskOf(x)] ? ': ' + TASK[taskOf(x)] : ''})`)), el('ul', {class: 'pchecks'}, x.checks.map(c => pcheck(c, c.by === 'data' && c.state === 'ok' && betaOf(x) && el('span', {class: 'betatag'}, 'Beta'))))))));
     })),
+    steps().some(s => s.substeps.some(isData)) && el('div', {class: 'pfoot soft'}, el('span', {class: 'datamark'}), ' Data that you label or check'),
+    data.pending.length > 0 && el('div', {class: 'pwaits'}, el('b', {}, 'Waits for a specialist'), data.pending.map(w => el('button', {class: 'link', on: () => go({tab: w.tab, id: w.id})}, `${w.name}: ${w.done} of ${w.total}`))),
     p.diagram && p.phase !== 'approve' && el('div', {class: 'pfoot'}, el('button', {class: 'link', on: () => go({tab: 'plan', step: 'picture'})}, 'See the plan in your system')),
     p.viewer && p.phase !== 'approve' && el('div', {class: 'pfoot'}, el('a', {href: p.viewer, target: '_blank', rel: 'noopener noreferrer'}, 'Open Phoenix')),
     p.phase !== 'approve' && el('div', {class: 'pfoot soft'}, 'Also as a list in ', el('code', {}, '.repo-audit/plan.md'))];
@@ -196,7 +195,7 @@ function draftView() {
     planPicture(),
     el('div', {class: 'work'}, el('aside', {class: 'card side'}, eye('Your approval'), h(3, 'Is this the right plan?'), el('p', {}, 'Approving starts nothing yet. Each step asks again before it begins, and shows its result before the next one.'), p.app_checked ? el('p', {}, touched.length ? `It does not change what your software does. It touches ${plural(touched.length, 'file')} of it, and says why in the steps marked “touches your software”.` : 'It changes no file of your software.') : el('div', {class: 'touch'}, el('b', {}, 'This draft is from an older version'), el('p', {}, 'It may change what your software does. Ask for changes below, so that Claude writes it again.')),
         does('It would install', installs, true), noteBox(key, 'Want something different? Say what.', set), el('div', {class: 'do'}, main('Approve the plan', () => tell('approve'), {disabled: busy || !p.app_checked}), revise, el('button', {on: () => tell('rethink')}, 'Change my decisions')), fails()),
-      el('div', {class: 'rest', style: 'grid-row:1/3'}, steps().map(s => el('div', {class: 'card', id: 'step-' + s.id, style: 'scroll-margin-top:130px'}, eye(`Step ${s.number}`), h(2, s.title), el('p', {}, s.goal), stepPicture(s, true), s.substeps.map((x, i) => el('details', {}, el('summary', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'tag'}, 'you'), Object.keys(x.app || {}).length > 0 && el('span', {class: 'tag medium'}, 'touches your software')), el('p', {}, x.what), solves(x), touches(x), does('Files', x.files || [], true), does('Installs', x.installs || [], true), does('Commands', x.commands || [], true), does('Checks', x.checks.map(c => c.label)))))),
+      el('div', {class: 'rest', style: 'grid-row:1/3'}, steps().map(s => el('div', {class: 'card', id: 'step-' + s.id, style: 'scroll-margin-top:130px'}, eye(`Step ${s.number}`), h(2, s.title), el('p', {}, s.goal), stepPicture(s, true), s.substeps.map((x, i) => el('details', {}, el('summary', {}, `${s.number}.${i + 1} ${x.title}`, x.who === 'you' && el('span', {class: 'tag' + (isData(x) ? ' datatag' : '')}, TASK[taskOf(x)] ? 'you: ' + TASK[taskOf(x)] : 'you'), Object.keys(x.app || {}).length > 0 && el('span', {class: 'tag medium'}, 'touches your software')), el('p', {}, x.what), x.guide && guideBox(x), solves(x), touches(x), does('Files', x.files || [], true), does('Installs', x.installs || [], true), does('Commands', x.commands || [], true), does('Checks', x.checks.map(c => c.label)))))),
         left.length > 0 && el('div', {class: 'card'}, eye('Left out'), left.map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)))))];
   set();
   return out;
@@ -212,9 +211,9 @@ function subBox(s, x, i) {
       c.runs?.length > 0 && el('li', {}, el('details', {class: 'runs'}, el('summary', {}, `What was run for: ${c.label}`), c.runs.map(r => [el('p', {}, el('span', {class: 'tag ' + (!r.code === !r.should_fail ? 'pass' : 'high')}, r.code ? r.should_fail ? 'Failed, as it should' : 'Failed' : r.should_fail ? 'Passed, but should have failed' : 'Passed'), el('code', {}, r.command)), el('pre', {class: 'diff', tabindex: 0}, r.output || '(no output)')])))]; };
   const redo = s.state === 'review' && x.who === 'claude', ask = redo && el('button', {on: () => tell('redo', {step: s.id, substep: x.id, seen: 'review', note: d.note})}, 'Ask for changes'), set = () => { if (ask) ask.disabled = busy || !d.note.trim(); };
   set();
-  return el('div', {class: 'card sub' + (x === atWork(s) ? ' live' : s.state === 'doing' && !x.ready && !turn ? ' wait' : ''), id: 'sub-' + x.id}, el('header', {}, el('div', {}, eye(`${s.number}.${i + 1}${x.who === 'you' ? ', your part' : ''}`), h(3, x.title)), live && el('span', {class: 'state ' + (x.ready ? 'good' : turn ? 'you' : x === atWork(s) ? 'busy' : 'off')}, x.ready ? x.who === 'you' ? 'Done' : 'Built' : turn ? 'Your turn' : x === atWork(s) ? 'Claude is working here' : 'Waiting')),
-    el('p', {}, x.summary || x.what), solves(x), touches(x), x.change?.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + x.change.unplanned.join(', ')),
-    x.feature && live && x.who === 'you' && el('div', {class: 'do', style: 'margin-bottom:12px'}, main(`Open the data of ${callName(x.feature)}`, () => toData(x.feature))),
+  return el('div', {class: 'card sub' + (isData(x) ? ' data' : '') + (x === atWork(s) ? ' live' : s.state === 'doing' && !x.ready && !turn ? ' wait' : ''), id: 'sub-' + x.id}, el('header', {}, el('div', {}, eye(`${s.number}.${i + 1}${x.who === 'you' ? ', your part' + (TASK[taskOf(x)] ? ': ' + TASK[taskOf(x)] : '') : ''}`), h(3, x.title)), live && el('span', {class: 'state ' + (x.ready ? 'good' : turn ? 'you' : x === atWork(s) ? 'busy' : 'off')}, x.ready ? x.who === 'you' ? 'Done' : 'Built' : turn ? 'Your turn' : x === atWork(s) ? 'Claude is working here' : 'Waiting')),
+    x.who === 'you' && (turn || x.making && x === atWork(s)) ? [x.making && el('p', {class: 'soft'}, x.making === 'prepare' ? 'Claude is getting this ready for you: the place to go and the data to check. Your turn starts after that.' : 'Claude is correcting what you marked as wrong. You then check only the changed rows.'), guideBox(x)] : x.who === 'you' && x.guide ? [el('p', {}, x.guide.why), el('details', {style: 'margin-bottom:10px'}, el('summary', {}, x.ready ? 'What this was for' : 'What you will do here'), guideBox(x))] : el('p', {}, x.summary || x.what), solves(x), touches(x), x.change?.unplanned.length > 0 && el('p', {class: 'err'}, 'Also changed, though not in the plan: ' + x.change.unplanned.join(', ')),
+    live && x.who === 'you' && !x.making && el('div', {class: 'do', style: 'margin-bottom:12px'}, wayTo(x)),
     el('ul', {class: 'pchecks'}, x.checks.map(line)),
     x.change && el('details', {style: 'margin-top:14px'}, el('summary', {}, 'What changed'), el('p', {class: 'soft'}, 'From git, commit ', el('code', {}, x.change.commit.slice(0, 10))), el('pre', {class: 'diff', tabindex: 0}, diffLines(x.change.diff)), x.change.cut && el('p', {}, 'The rest is too long to show. See it with git show.')),
     redo && el('details', {style: x.change ? '' : 'margin-top:14px'}, el('summary', {}, 'Something wrong with it?'), field(key, 'note', 'Say what should be different', '', set), el('div', {class: 'do', style: 'margin-bottom:12px'}, ask)));
@@ -235,21 +234,23 @@ function stepPanel(s) {
   if (s.state === 'skipped') return panel('You skipped this step', el('p', {}, s.note), el('div', {class: 'do'}, el('button', {disabled: busy, on: () => act('reopen')}, 'Do it after all')));
   if (s.state === 'todo') return panel('Not yet', el('p', {}, active() ? `First comes step ${active().number}, ${active().title}.` : ''), active() && el('div', {class: 'do'}, el('button', {on: () => go({tab: 'plan', step: active().id})}, `Go to step ${active().number}`)));
   const mine = mineNow(s);
-  if (mine) return panel(mine.title, el('p', {}, mine.what), mine.feature && el('div', {class: 'do'}, main('Open its data', () => toData(mine.feature))),
-    mine.checks.filter(c => c.by === 'you' && !green(c)).map(c => el('div', {class: 'do'}, main(c.label, () => tick(s, `${mine.path}/${c.id}`, c), {disabled: busy}))), el('p', {class: 'soft', style: 'margin-top:12px'}, 'Claude goes on by itself once the checks of this part are green.'));
+  if (mine) return panel(mine.title, el('p', {}, mine.guide ? `The steps are beside this${mine.guide.minutes ? `, about ${mine.guide.minutes} minutes` : ''}.` : mine.what), el('div', {class: 'do'}, wayTo(mine)),
+    mine.checks.filter(c => c.by === 'you' && !green(c)).map(c => [el('p', {style: 'margin:16px 0 0'}, 'When you are done:'), el('div', {class: 'do', style: 'margin-top:6px'}, el('button', {disabled: busy, on: () => tick(s, `${mine.path}/${c.id}`, c)}, 'Yes: ' + c.label))]), el('p', {class: 'soft', style: 'margin-top:12px'}, 'Claude goes on by itself once the checks of this part are green.'));
   return panel(PSTATE[s.state][0], el('div', {class: 'live-now'}, spinner('big'), el('div', {}, el('b', {}, atWork(s)?.title || s.title), el('p', {class: 'soft'}, data.state.message || 'The checks turn green one by one.'))), el('p', {}, 'You have nothing to do now. This page says so when it is your turn.'), s.note && el('p', {}, el('b', {}, 'You said: '), s.note), el('p', {class: 'soft'}, 'If nothing moves for a long time, write "continue the plan" in Claude Code.'));
 }
 function stepView(ask) {
   const s = chosen(), at = steps().indexOf(s), working = PSTATE[s.state][1] === 'busy' && !mineNow(s), move = n => steps()[at + n], [text, kind] = mineNow(s) ? ['Your turn', 'you'] : PSTATE[s.state];
+  // What waits for the person stands above the rest of the step.
+  const first = s.substeps.find(x => x === mineNow(s) || x.who === 'you' && x === atWork(s)), box = x => subBox(s, x, s.substeps.indexOf(x));
   return [ask && planPicture(), el('div', {class: 'crumb'}, el('span', {class: 'soft'}, `Step ${s.number} of ${steps().length}`), el('div', {}, move(-1) && el('button', {on: () => go({tab: 'plan', step: move(-1).id})}, `← ${move(-1).title}`), move(1) && el('button', {on: () => go({tab: 'plan', step: move(1).id})}, `${move(1).title} →`))),
     el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye(`Step ${s.number}`), h(1, s.title), el('p', {}, s.goal)), el('span', {class: 'state ' + (working ? 'busy' : kind), style: kind ? '' : 'color:var(--ink)'}, text)),
-    el('div', {class: 'work'}, stepPanel(s), el('div', {style: 'grid-row:1/3'}, data.plan.diagram && el('div', {class: 'card', style: 'margin-bottom:14px'}, stepPicture(s, s.state === 'ready')), s.substeps.map((x, i) => subBox(s, x, i))))];
+    el('div', {class: 'work'}, stepPanel(s), el('div', {style: 'grid-row:1/3'}, first && el('div', {style: 'margin-bottom:14px'}, box(first)), data.plan.diagram && el('div', {class: 'card', style: 'margin-bottom:14px'}, stepPicture(s, s.state === 'ready')), s.substeps.filter(x => x !== first).map(box)))];
 }
 function doneView() {
   const p = data.plan, skipped = steps().filter(s => s.state === 'skipped'), waived = steps().flatMap(s => s.substeps.flatMap(x => x.checks)).filter(c => c.state === 'waived');
   return [el('section', {class: 'dark glow'}, eye('Finished'), h(1, 'Your repository now has ', dim('what this plan set out to add')), el('p', {class: 'case'}, p.closing || 'Claude is writing the summary.'), p.viewer && el('p', {}, el('a', {href: p.viewer, target: '_blank', rel: 'noopener noreferrer', style: 'color:var(--salmon)'}, 'Open Phoenix'))),
     el('section', {class: 'facts'}, el('div', {}, eye('Done'), steps().filter(s => s.state === 'done').map(s => el('p', {}, el('button', {class: 'link', on: () => go({tab: 'plan', step: s.id})}, `${s.number}. ${s.title}`)))),
-      el('div', {}, eye('Still open'), Object.keys(data.improve?.each || {}).length > 0 && el('p', {}, el('button', {class: 'link', on: () => go({tab: 'improve'})}, `${plural(Object.keys(data.improve.each).length, 'thing')} to improve in the software itself`)), skipped.map(s => el('p', {}, el('b', {}, s.title + ': '), s.note)), waived.map(c => el('p', {}, el('b', {}, c.label + ': '), c.value)), Object.entries(p.left_out).map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)), !skipped.length && !waived.length && !Object.keys(p.left_out).length && !Object.keys(data.improve?.each || {}).length && el('p', {}, 'Nothing.')))];
+      el('div', {}, eye('Still open'), data.pending.map(w => el('p', {}, el('button', {class: 'link', on: () => go({tab: w.tab, id: w.id})}, `Review “${w.name}” with ${w.expert || 'a specialist'}`), ` ${w.done} of ${w.total} checked. Its scores are a beta until then.`)), Object.keys(data.improve?.each || {}).length > 0 && el('p', {}, el('button', {class: 'link', on: () => go({tab: 'improve'})}, `${plural(Object.keys(data.improve.each).length, 'thing')} to improve in the software itself`)), skipped.map(s => el('p', {}, el('b', {}, s.title + ': '), s.note)), waived.map(c => el('p', {}, el('b', {}, c.label + ': '), c.value)), Object.entries(p.left_out).map(([k, why]) => el('p', {}, el('b', {}, (problem(k)?.title || callName(k)) + ': '), why)), !data.pending.length && !skipped.length && !waived.length && !Object.keys(p.left_out).length && !Object.keys(data.improve?.each || {}).length && el('p', {}, 'Nothing.')))];
 }
 function planView() {
   const {phase, since} = data.plan;
@@ -262,57 +263,8 @@ function planView() {
   return phase === 'done' && !where.step ? [...doneView(), planPicture()] : stepView(!data.plan.diagram);
 }
 
-/* ---- data: annotate, look through, validate and score ---- */
-function dataView() {
-  const ids = [...new Set([...data.plan.calls, ...(data.features || []).map(f => f.id)])];
-  if (!ids.length) return [el('section', {class: 'dark glow'}, eye('Data'), h(1, 'No data ', dim('to look at yet')), el('p', {}, 'This is where you read answers, approve examples and check datasets. ' + (data.plan.phase === 'before' ? 'It begins after the audit and the plan.' : 'Choose an AI call for the plan first.')))];
-  const id = ids.includes(where.id) ? where.id : ids.find(i => feature(i)?.now) || ids[0], f = feature(id), tab = DATA_TABS[where.tab] ? where.tab : 'review';
-  where.id = id;
-  const chips = [ids.length > 1 && el('div', {class: 'chips', role: 'group', 'aria-label': 'AI call', style: 'margin-bottom:10px'}, ids.map(x => el('button', {'aria-pressed': String(x === id), on: () => toData(x, tab)}, callName(x)))),
-    f && el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the data', style: 'margin-bottom:16px'}, Object.entries(DATA_TABS).map(([k, name]) => el('button', {'aria-pressed': String(k === tab), on: () => toData(id, k)}, name, k === 'validate' && f.report.some(r => r.level === 'error') && ' ●')))];
-  if (!f) return [chips, startBox(id)];
-  return [chips, ...({review: reviewView, examples: examplesView, validate: validateView, evals: evalsView})[tab]().flat(9)];
-}
-function startBox(id) {
-  const c = (data.observe?.calls || []).find(x => x.id === id), key = 'call' + id, d = drafted(key), open = ['work', 'done'].includes(data.plan.phase);
-  if (!c || !open) return el('section', {class: 'dark glow'}, eye('Data'), h(1, callName(id)), el('p', {}, 'Its answers are collected when the plan reaches the step for this data.'));
-  const start = main('Collect its answers', () => send({feature: id, act: 'start', good: d.good, made: !!d.made})), set = () => { start.disabled = busy || !(d.good || '').trim(); };
-  const made = el('input', {type: 'checkbox', id: 'made', on: () => { d.made = made.checked; save(); }}); made.checked = !!d.made;
-  const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('Data'), h(1, callName(id)), el('p', {}, 'A dataset starts with one question: what is a good answer? You will judge every answer by what you write here.')),
-    el('section', {class: 'card asked'}, field(key, 'good', 'A good answer', '', set), el('label', {class: 'check', style: 'margin:14px 0'}, made, 'It has no users yet, so invent the questions'), el('p', {class: 'soft'}, 'Claude then writes a script that only reads. You see it and run it yourself.'), el('div', {class: 'do'}, start), fails())];
-  set();
-  return out;
-}
-const SIDES = {all: ['All', () => true], test: ['Test', e => e.split === 'test'], tuning: ['Tuning', e => e.split === 'tuning'], bad: ['Bad answers', e => e.verdict === 'fail']};
-let side = 'all';
-function examplesView() {
-  const f = feature(where.id), shown = f.approved.filter(SIDES[side][1]);
-  if (!f.approved.length) return [el('section', {class: 'dark glow'}, eye('Examples'), h(1, 'No example ', dim('is approved yet')), el('p', {}, 'Annotate some answers first. The ones you approve appear here.'), main('Annotate', () => toData(f.id, 'review')))];
-  const one = e => {
-    const key = 'example' + e.id, d = drafted(key), clean = el('input', {type: 'checkbox', id: 'clean' + e.id}), keep = el('button', {on: () => send({feature: f.id, act: 'edit', case: e.id, example: {input: d.input, context: d.context, output: d.output, expected: d.expected, clean: true}}).then(() => { if (!error) { delete draft[key]; save(); draw(); } })}, 'Save the changes');
-    const gone = el('button', {on: () => send({feature: f.id, act: 'remove', case: e.id, note: d.reason}).then(() => { if (!error) { delete draft[key]; save(); } })}, 'Take it out');
-    const set = () => { keep.disabled = busy || !d.clean; gone.disabled = busy || !(d.reason || '').trim(); };
-    clean.checked = !!d.clean; clean.addEventListener('change', () => { d.clean = clean.checked; save(); set(); });
-    const box = el('details', {}, el('summary', {}, el('span', {class: 'row'}, el('span', {}, e.input.slice(0, 140)), el('span', {}, el('span', {class: 'tag ' + (e.verdict === 'pass' ? 'pass' : 'high')}, e.verdict === 'pass' ? 'good' : 'bad'), ' ', el('span', {class: 'tag'}, e.split)), el('span', {class: 'soft'}, 'Expected: ' + e.expected.slice(0, 160)))),
-      el('div', {class: 'form', style: 'padding-bottom:16px'}, field(key, 'expected', 'What a good answer does', e.expected, set), field(key, 'input', 'Question', e.input, set), field(key, 'output', 'Answer', e.output, set), e.context && field(key, 'context', 'What the model was given', e.context, set),
-        e.why && el('p', {class: 'soft'}, 'You said: ' + e.why), el('label', {class: 'check'}, clean, 'No name or other personal data is left. This text goes into git.'), el('div', {class: 'do', style: 'margin:0'}, keep), field(key, 'reason', 'Or take it out of the dataset. Why?', '', set), el('div', {class: 'do', style: 'margin:0'}, gone)));
-    set();
-    return box;
-  };
-  return [el('section', {}, h(2, `${plural(f.approved.length, 'approved example')} `, dim(callName(f.id))), el('p', {}, 'Correct what is not right. Whether an example tests or tunes is drawn by lot, so that nobody can pick it.'),
-    el('div', {class: 'chips', role: 'group', 'aria-label': 'Which examples', style: 'margin-bottom:14px'}, Object.entries(SIDES).map(([k, [name, test]]) => el('button', {'aria-pressed': String(side === k), on: () => { side = k; draw(); }}, `${name} ${f.approved.filter(test).length}`))),
-    el('div', {class: 'card'}, shown.length ? shown.map(one) : el('p', {}, 'None.'), fails()), f.removed > 0 && el('p', {class: 'soft', style: 'margin-top:10px'}, `${plural(f.removed, 'example')} taken out so far.`))];
-}
-function validateView() {
-  const f = feature(where.id), errors = f.report.filter(r => r.level === 'error').length, n = f.approved.length;
-  const cases = r => r.cases.map(id => f.approved.find(e => e.id === id)).filter(Boolean);
-  return [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('Validation'), n ? errors ? h(1, plural(errors, 'thing'), ' ', dim('to correct')) : h(1, 'This dataset ', dim('can be used')) : h(1, 'Nothing ', dim('to check yet')), el('p', {}, n ? 'Checked again after every change: missing texts, personal data, copies between the two sides, copies inside the test, size and balance.' : 'Approve some examples first.')),
-    n > 0 && el('section', {class: 'card'}, el('ul', {class: 'finds'}, f.report.map(r => el('li', {}, el('span', {class: 'level ' + r.level, role: 'img', 'aria-label': r.level === 'error' ? 'to correct' : 'good to know'}, r.level === 'error' ? '✕' : '!'), el('div', {style: 'flex:1'}, r.text + '.', cases(r).length > 0 && el('details', {style: 'border:0'}, el('summary', {}, 'Which ones'), cases(r).map(e => el('p', {class: 'case'}, `${e.split}: ${e.input.slice(0, 200)}`)))))),
-        !f.report.length && el('li', {}, el('span', {class: 'level fine', 'aria-hidden': 'true'}, '✓'), 'Nothing to correct, and nothing that limits what a score means.')), errors > 0 && el('div', {class: 'do'}, el('button', {on: () => toData(f.id, 'examples')}, 'Correct the examples')))];
-}
-
 /* ---- the frame ---- */
-const place = () => where.tab === 'plan' ? 'plan' : DATA_TABS[where.tab] || where.tab === 'data' ? 'data' : 'audit';
+const place = () => where.tab === 'plan' ? 'plan' : where.tab in DATA_TABS || where.tab === 'data' ? 'data' : 'audit';
 function planBody() {
   if (place() === 'plan') return planView();
   if (place() === 'data') return dataView();
@@ -322,15 +274,23 @@ function planBody() {
   return [planStrip(), ...(f ? problemView(f) : [auditChips(), ...(where.tab === 'report' && data.report ? reportView() : where.tab === 'observe' ? observeView() : where.tab === 'improve' ? improveView() : homeView())])];
 }
 function planTabs() {
-  const p = data.plan, now = active(), you = {audit: true, asking: p.asked, approve: true}[p.phase] || now && (PSTATE[now.state][1] === 'you' || !!mineNow(now)), wants = (data.features || []).some(f => ['script', 'stuck'].includes(f.state)) || !!(now && mineNow(now)?.feature);
+  const p = data.plan, now = active(), you = {audit: true, asking: p.asked, approve: true}[p.phase] || now && (PSTATE[now.state][1] === 'you' || !!mineNow(now)), wants = (data.features || []).some(f => ['script', 'stuck'].includes(f.state)) || !!(now && mineNow(now) && isData(mineNow(now)));
   $('tabs').hidden = false;
   $('tabs').replaceChildren(...[['audit', 'Audit', {}, p.phase === 'before' && (data.state.waiting || data.state.phase === 'none' && !data.state.asked)], ['plan', 'Plan', {tab: 'plan'}, you], ['data', 'Data', {tab: 'data'}, wants]].map(([k, name, to, dot]) => el('button', {'aria-current': place() === k && 'page', on: () => go(to)}, name, dot && place() !== k && el('i', {role: 'img', 'aria-label': 'needs you'}, '●'))));
 }
-// Whose turn it is, for the bar at the top: how it looks, what it says, and where it leads.
+// Whose turn it is, for the bar at the top: how it looks, what it says, where it leads, since when, and what else can be done.
 function planStatus() {
-  const p = data.plan, now = active(), f = (data.features || []).find(x => ['script', 'stuck'].includes(x.state)), work = (data.features || []).find(x => x.state === 'collecting' || x.suggest || x.evaluate), said = data.state.message;
-  if (f) return ['you', `look at the data of ${f.name}`, {tab: 'review', id: f.id}];
-  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.suggest ? 'judging the cases' : 'running the eval'];
+  const now = active(), mine = now && mineNow(now), all = data.features || [], f = all.find(x => ['script', 'stuck'].includes(x.state)), needed = f && (!now || mine?.feature === f.id);
+  const collect = f && {to: {tab: 'review', id: f.id}, text: f.state === 'stuck' ? `answer a question about ${f.name}` : `get the answers of ${f.name}`};
+  if (needed) return ['you', collect.text, collect.to];
+  const turn = planTurn(now, mine, all);
+  // Something that the step does not need must never look as if it held up the plan.
+  return f ? [...turn.slice(0, 4), ...Array(Math.max(0, 4 - turn.length)).fill(null), {to: collect.to, text: 'Optional: ' + collect.text}] : turn;
+}
+function planTurn(now, mine, all) {
+  const p = data.plan, work = all.find(x => x.state === 'collecting' || x.suggest || x.draft || x.evaluate), list = (data.lists || []).find(l => l.draft), said = data.state.message;
+  if (work && !(mine && work.state !== 'collecting')) return ['busy', work.state === 'collecting' ? 'writing the script that collects the answers' : work.draft ? 'labelling a first version' : work.suggest ? 'judging the answers' : 'running the eval'];
+  if (list && !mine) return ['busy', `checking ${list.title}`];
   if (p.phase === 'audit') return ['you', 'read the audit. If you want, start a plan afterwards', {tab: 'plan'}];
   if (p.phase === 'asking') return p.asked ? ['you', 'a few decisions', {tab: 'plan'}] : ['busy', 'preparing the questions', null, p.since];
   if (p.phase === 'planning') return ['busy', said || 'writing the plan', null, p.since];
@@ -338,8 +298,12 @@ function planStatus() {
   if (p.phase === 'approve') return ['you', 'read the plan and approve it', {tab: 'plan'}];
   if (p.phase === 'done') return p.closing ? ['', 'The plan is finished'] : ['busy', 'writing the summary'];
   if (!now) return ['', ''];
-  const mine = mineNow(now), x = atWork(now);
-  if (mine) return ['you', mine.title, mine.feature ? {tab: dataTab(mine.feature), id: mine.feature} : {tab: 'plan', step: now.id}];
+  const x = atWork(now), number = y => `${now.number}.${now.substeps.indexOf(y) + 1}`;
+  if (mine) {
+    // From the step to its data, and from anywhere else to the step, which explains what to do.
+    const to = placeOf(mine), there = to && to.tab === where.tab && (to.id || '') === (where.id || '');
+    return ['you', `${number(mine)} ${mine.title}`, there ? null : where.tab === 'plan' && to || {tab: 'plan', step: now.id}];
+  }
   if (PSTATE[now.state][1] === 'you') return ['you', `step ${now.number}, ${now.title}: ${PSTATE[now.state][0].toLowerCase()}`, {tab: 'plan', step: now.id}];
-  return ['busy', x ? `${now.number}.${now.substeps.indexOf(x) + 1} ${x.title}${said ? '. ' + said : ''}` : `step ${now.number}, ${now.title}: ${said || PSTATE[now.state][0].toLowerCase()}`, null, startedAt(now)];
+  return ['busy', x ? `${number(x)} ${x.title}${x.making === 'prepare' ? '. Getting it ready for you' : ''}${said ? '. ' + said : ''}` : `step ${now.number}, ${now.title}: ${said || PSTATE[now.state][0].toLowerCase()}`, null, startedAt(now)];
 }

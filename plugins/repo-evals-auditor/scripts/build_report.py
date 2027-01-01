@@ -82,7 +82,8 @@ def improvements(audit: Path, findings: list, items: dict) -> dict:
         run = next((r for r in reversed(lines(feature.file("runs.jsonl"))) if r.get("scores")), None)
         if run:
             parts = [f"{s['passed']} of {s['total']} {what}" for k, what in (("normal", "in normal use"), ("failure", "of the known failures")) if (s := run["scores"].get(k))]
-            scored.append(f"- {feature.info['name']}: {', and '.join(parts)} are good. Run \"{run['label']}\", code version {run['commit']}.")
+            scored.append(f"- {feature.info['name']}: {', and '.join(parts)} are good. Run \"{run['label']}\", code version {run['commit']}."
+                          + (" This is a beta: no specialist checked all of its examples yet." if (levels := feature.levels("test"))["claude"] + levels["developer"] else ""))
     if scored:
         out += ["## What the evals show", "", *scored, "", "After a fix, run the eval again and compare: that shows whether the fix helped.", ""]
     return {"text": "\n".join(out), "each": each}
