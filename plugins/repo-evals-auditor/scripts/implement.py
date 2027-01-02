@@ -19,6 +19,9 @@ During an approved step:
     implement.py built <repo> --substep STEP/SUBSTEP --summary "<text>" (--commit SHA | --no-change)
              [--later "<text>"]                   a substep is finished; --later is what other substeps must know
                                                   and cannot see in the code, such as a port or a command that works
+    implement.py listed <repo> --substep STEP/SUBSTEP
+                                                  rows that an LLM wrote in this substep, for people to check after the
+                                                  first run: takes .repo-audit/implement/list.json
     implement.py prepared <repo> --substep STEP/SUBSTEP [--commit SHA]
                                                   a part of the person is ready for them: takes .repo-audit/implement/prepared.json
                                                   with the guide, and the list to check; the commit is for a corrected list
@@ -48,11 +51,13 @@ from store import read, utf8
 
 
 def begin(guide: Guide, browser: bool) -> int:
-    """Open the site: on an audit that is finished and whose evidence holds, or on the button that asks for one."""
+    """Open the site: on an audit that is finished and whose evidence holds, or ready for the whole run, which begins with one."""
     if (guide.audit / "ACTIVE").is_file():
         raise Bad("the read-only audit is still running here. Finish it first, or run audit_session.py finish if it was interrupted")
     if not open_site(guide, browser):
-        print("There is no audit here yet. The person starts it on the Audit tab: run 'next' and wait for the job 'audit'.")
+        with guide.locked():
+            guide.update(full=True)
+        print("There is no audit here yet. The first run begins with one: do it now, as the skill says. Its usual scope is then chosen for the plan.")
         return 0
     if (data := guide.plan.data)["plan"] and data["phase"] in ("approve", "work") and not data.get("diagram"):
         print("This plan has no diagrams yet. The person can ask for them on the page.")
@@ -78,7 +83,7 @@ def take_found(guide: Guide, path: str) -> None:
 def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "diagram", "show", "say", "run", "built", "prepared", "stuck", "undone", "found", "done", "answer", "close"])
+    parser.add_argument("action", choices=["open", "questions", "next", "job", "plan", "diagram", "show", "say", "run", "built", "listed", "prepared", "stuck", "undone", "found", "done", "answer", "close"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--no-browser", action="store_true")
@@ -147,6 +152,9 @@ def main() -> int:
                 plan.show_diagram()
             elif args.action == "built":
                 plan.built(args.substep, args.summary, change, args.later)
+            elif args.action == "listed":
+                plan.listed(args.substep, read(guide.audit / "implement/list.json") or {})
+                (guide.audit / "implement/list.json").unlink(missing_ok=True)
             elif args.action == "prepared":
                 plan.prepared(args.substep, read(guide.audit / "implement/prepared.json") or {}, change)
                 (guide.audit / "implement/prepared.json").unlink(missing_ok=True)

@@ -1,6 +1,6 @@
 ---
 name: observability-specialist
-description: Lists every AI call and checks in the code what is recorded about it, for the audit and evaluate skills. Read-only.
+description: Lists every AI call and checks in the code what is recorded about it, for the audit and annotate skills. Read-only.
 tools: Read, Grep, Glob
 ---
 

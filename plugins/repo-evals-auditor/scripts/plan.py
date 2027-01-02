@@ -9,7 +9,11 @@ A check turns green for one of three reasons, never because Claude says so:
     you       the person ticked it on the page
     data      it is counted from the answers, examples and lists that were judged
 
-A part that is the person's has a guide, see asks.py, and Claude makes it ready before it is their turn.
+The plan is the first run: an LLM generates the data, so that everything can be built at once, and the data is marked as such.
+People check it afterwards, on the Data tab. If the person approves the whole run, each step starts by itself once every check of
+the one before is green. Anything else stops and waits for them.
+
+A part that is the person's has a guide, see asks.py. In plans of older versions they also label and check data.
 """
 import re
 import time
@@ -31,6 +35,7 @@ ALWAYS = {"viewer": "where the recorded calls are looked at (Phoenix in Docker, 
 WHO, BY = ("claude", "you"), ("command", "you", "data")
 # What can be counted for one AI feature. The value says whether the check needs a number to reach.
 COUNTS = {"good": False, "judged": True, "examples": True, "bad": True, "valid": False, "grader": True, "scored": False, "rows": False}
+MADE = ("good", "judged", "examples", "bad", "valid")  # these count data, so the substep says who made it
 GREEN = ("ok", "waived")
 OLD_DRAFT = "An older version of this plugin made this plan, and it may change what the software does."
 MOST_STEPS, MOST_CHECKS = 8, 35  # a longer plan is not finished; the rest waits for a next one
@@ -201,8 +206,11 @@ class Plan:
                         out.append(f"{path}: {key!r} is a list of texts")
                         part[key] = []
                 # A finished part of an older plan has no guide, and needs none any more.
-                if part.get("who") == "you" and data["steps"].get(name, {}).get("state") not in ("done", "skipped"):
-                    out += [f"{path}: {fault}" for fault in unclear(part.get("guide"), part)]
+                if data["steps"].get(name, {}).get("state") not in ("done", "skipped"):
+                    if part.get("who") == "you":
+                        out += [f"{path}: {fault}" for fault in unclear(part.get("guide"), part)]
+                    if new or data.get("first"):
+                        out += [f"{path}: {fault}" for fault in self.data_faults(part)]
                 app = part.get("app") or {}
                 if not isinstance(app, dict) or not all(isinstance(why, str) and why.strip() for why in app.values()):
                     out.append(f"{path}: 'app' gives, for each file of the software, why it still does the same")
@@ -260,6 +268,24 @@ class Plan:
             out.append("the plan contains something that looks like a secret; name the setting, not its value")
         return out
 
+    @staticmethod
+    def data_faults(part: dict) -> list[str]:
+        """In the first run an LLM generates the data, and it is said wherever that happens."""
+        out, made = [], part.get("llm_data")
+        text = lambda k, most: isinstance(made.get(k), str) and 0 < len(made[k].strip()) <= most  # noqa: E731
+        if part.get("who") == "you" and isinstance(part.get("guide"), dict) and part["guide"].get("task") in DATA:
+            out.append("nobody labels or checks data during the first run. Give this part to Claude with 'llm_data'; people check it afterwards, with the annotate skill")
+        if made is None:
+            if part.get("who") == "claude" and any(c.get("needs") in MADE for c in part.get("checks") or [] if isinstance(c, dict)):
+                out.append("this part makes data, so it needs 'llm_data' with what is generated, what a good answer is, and who checks it later")
+            return out
+        if not isinstance(made, dict) or part.get("who") != "claude":
+            return [*out, "'llm_data' belongs to a part of Claude, and has 'what' and 'expert', and 'good' for an AI call"]
+        out += [f"'llm_data' lacks {k!r} of at most {most} characters: {what}" for k, most, what in (
+            ("what", 200, "what the LLM generates, and how much"), ("expert", 60, "who knows the subject and checks it later"),
+            *([("good", 1200, "what a good answer is")] if part.get("feature") else [])) if not text(k, most)]
+        return out
+
     def show(self) -> None:
         data = self.need("planning", "work")
         again = [k for k, s in data["steps"].items() if s["state"] == "replanning"]
@@ -279,11 +305,12 @@ class Plan:
             raise Bad("the plan cannot be shown yet:\n" + "\n".join(errors))
         diagram = self.drawn(plan, data)
         if data["phase"] == "planning":
-            return self.save(data | {"plan": plan, "diagram": diagram, "draw": 0, "phase": "approve", "app_checked": True, "since": time.time(), "note": ""})
+            return self.save(data | {"plan": plan, "diagram": diagram, "draw": 0, "phase": "approve", "app_checked": True, "first": True, "since": time.time(), "note": ""})
         steps = {s["id"]: data["steps"][s["id"]] if s["id"] in fixed else {"state": "todo", "note": ""} for s in plan["steps"]}
         data |= {"plan": plan, "diagram": diagram, "steps": steps, "helper": None, "parts": {k: v for k, v in data["parts"].items() if k.split("/")[0] in fixed}}
         self.sort_findings(data)
         self.onward(data)
+        self.advance(data)
         self.save(data)
 
     def drawn(self, plan: dict, data: dict) -> dict | None:
@@ -376,7 +403,7 @@ class Plan:
         for step in (data.get("plan") or {}).get("steps", []):
             for part in step["substeps"]:
                 own = data["parts"].get(f"{step['id']}/{part['id']}", {})
-                if who := (own.get("guide") or part.get("guide") or {}).get("expert"):
+                if who := (own.get("guide") or part.get("guide") or part.get("llm_data") or {}).get("expert"):
                     out |= {key: who for key in (part.get("feature"), own.get("list")) if key}
         return out
 
@@ -399,12 +426,31 @@ class Plan:
             states[following] |= {"state": "ready", "since": time.time()}
         data["phase"] = "work" if following else "done"
 
+    def advance(self, data: dict) -> None:
+        """The person approved the whole run: keep a step once every check is green, and start the next one. Anything else waits for them."""
+        while data.get("auto") and data["phase"] == "work":
+            key = next((k for k, s in data["steps"].items() if s["state"] == "ready" or self.state(data, k) == "review"), None)
+            if key is None:
+                return
+            step = data["steps"][key]
+            if step["state"] == "ready":
+                step |= {"state": "doing", "since": time.time()}
+                return
+            if any(c["state"] not in GREEN for p in self.parts(data, key) for c in self.checks(data, key, p)):
+                return
+            self.keep(data, key)
+
+    def keep(self, data: dict, key: str) -> None:
+        data["steps"][key] |= {"final": self.freeze(data, key), "state": "done", "note": "", "since": time.time()}
+        self.settle(data, key)
+        self.onward(data)
+
     def view(self) -> dict | None:
         data = self.data
         if data is None:
             return None
         out = {k: data[k] for k in ("phase", "since", "scope", "calls", "note", "skipped", "answers")} | {"closing": data.get("closing", ""), "app_checked": bool(data.get("app_checked")),
-               "diagram": data.get("diagram"), "draw": bool(data.get("draw"))}
+               "diagram": data.get("diagram"), "draw": bool(data.get("draw")), "auto": bool(data.get("auto")), "first": bool(data.get("first")), "whole": bool(data.get("whole"))}
         out |= {"questions": self.questions(data), "asked": data["questions"] is not None, "names": self.calls(), "steps": [], "left_out": {}, "summary": "", "viewer": "", "project": ""}
         if data["plan"]:
             out |= {"summary": data["plan"]["summary"], "left_out": data["plan"].get("left_out") or {}, "viewer": data["plan"].get("viewer") or "", "project": data["plan"].get("project") or data.get("project") or ""}
@@ -433,18 +479,21 @@ class Plan:
             for place, part in enumerate(step["substeps"], 1):
                 change = data["parts"].get(f"{step['id']}/{part['id']}", {}).get("change")
                 guide = data["parts"].get(f"{step['id']}/{part['id']}", {}).get("guide") or part.get("guide") or {}
-                yours = f" (you{': data to check' if guide.get('task') in DATA else ''})" if part["who"] == "you" else ""
+                yours = f" (you{': data to check' if guide.get('task') in DATA else ''})" if part["who"] == "you" else " (LLM-generated data)" if part.get("llm_data") else ""
                 out += [f"- **{number}.{place} {part['title']}**" + yours + (f", commit {change['commit'][:10]}" if change else "")]
                 if part["who"] == "you" and guide:
                     out.append(f"  - why: {guide['why']}")
+                if part.get("llm_data"):
+                    out.append(f"  - an LLM generates: {part['llm_data']['what']}. To check later by {part['llm_data']['expert']}")
                 out += [f"  - touches `{f}` of the software: {why}" for f, why in (part.get("app") or {}).items()]
                 if later := data["parts"].get(f"{step['id']}/{part['id']}", {}).get("later"):
                     out.append(f"  - for later work: {later}")
                 out += [f"  - {box[c['state']]} {c['label']}" + (f": {c['value']}" if c["value"] else "") for c in self.checks(data, step["id"], part)]
             out.append("")
         if waits := self.guide.pending():
-            out += ["## Waits for a specialist", "", "This data is a beta: good enough to build and try everything, but its scores say little about quality yet.", ""]
-            out += [f"- [ ] {w['name']}: {w['done']} of {w['total']} checked by {w['expert'] or 'a specialist'}" + (f", {w['claude']} judged only by Claude" if w["claude"] else "") for w in waits] + [""]
+            out += ["## Data that people still have to check", "", "Good enough to build and try everything, but its scores say little about quality yet. Check it with `/repo-evals-auditor:annotate`, "
+                    "and add what real users ask with `/repo-evals-auditor:collect`.", ""]
+            out += [f"- [ ] {w['name']}: {w['llm']} of {w['total']} LLM-generated, {w['claude']} judged only by an LLM, {w['done']} checked by {w['expert'] or 'a specialist'}" for w in waits] + [""]
         if left := data["plan"].get("left_out"):
             titles = {k: f["title"] for k, f in self.findings().items()} | self.calls()
             out += ["## Left out", ""] + [f"- {titles.get(k, k)}: {why}" for k, why in left.items()] + [""]
@@ -479,7 +528,7 @@ class Plan:
             return data["draw"], {"do": "draw", "how": "Write .repo-audit/implement/diagram.json for the plan that 'implement.py show' prints, as under 'The diagrams' in "
                                   "references/planning.md of the implement skill, and show it with 'implement.py diagram'."}
         if data["phase"] == "done" and not data.get("closing"):
-            return time.time(), {"do": "close"} | ({"still a beta, say this in the summary": waits} if (waits := self.guide.pending()) else {})
+            return time.time(), {"do": "close"} | ({"data that people still have to check, say this in the summary": waits} if (waits := self.guide.pending()) else {})
         if data["phase"] != "work":
             return None
         for key, step in data["steps"].items():
@@ -609,8 +658,48 @@ class Plan:
             self.keep_change(data, part, own, change)
         elif part.get("files") and not own.get("change"):
             raise Bad("the plan names files for this substep; give the --commit, or --no-change if none was needed")
+        if part.get("llm_data"):  # generated data that nobody can find is not labelled, and nobody will check it
+            if part.get("feature") and not Feature(self.guide.repo, part["feature"]).examples():
+                raise Bad("this part generates examples, and there are none yet. Record them with 'guide.py generate'")
+            if short := [f"{c['label']}: {c['value'] or 'not yet'}" for c in self.checks(data, step, part) if c.get("needs") in MADE and c["state"] not in GREEN]:
+                raise Bad("the generated data is not good enough yet: " + "; ".join(short) + ". Add more with 'guide.py generate', or write them again with --replace. It prints what to correct")
+            if not part.get("feature") and not own.get("list"):
+                raise Bad("this part generates data for people to check later. Record its rows with 'listed'")
         own |= {"state": "built", "summary": summary, "later": later, "since": time.time(), "note": "", "question": "", "asked": ""}
-        self.save(data | {"row": data.get("row", 0) + 1, "helper": None})
+        data |= {"row": data.get("row", 0) + 1, "helper": None}
+        self.advance(data)
+        self.save(data)
+
+    def generating(self, feature: str) -> dict | None:
+        """The part of an approved step that is being built now and generates examples of this AI call."""
+        data = self.data or {}
+        for key, step in (data.get("steps") or {}).items():
+            if data["phase"] == "work" and step["state"] == "doing":
+                part = next((p for p in self.parts(data, key) if not self.ready(data, key, p)), {})
+                if part.get("feature") == feature and part.get("llm_data"):
+                    return part
+        return None
+
+    def listed(self, path: str, got: dict) -> None:
+        """Rows that an LLM wrote while building, such as the expected results of a test. People check them afterwards."""
+        data, _, part = self.building(path)
+        if not part.get("llm_data") or part.get("feature"):
+            raise Bad(f"{path} has no 'llm_data' for a list in the plan")
+        own, sheet = data["parts"].setdefault(path, {"state": "doing", "since": time.time()}), Sheet(self.guide.repo, got.get("id"))
+        errors = sheet.faults(got)
+        if sheet.path.is_file() and sheet.data["part"] != path:
+            errors.append(f"there is already another list {sheet.id!r}")
+        if errors:
+            raise Bad("this list cannot be recorded yet:\n" + "\n".join(errors))
+        sheet.show(got, path)
+        own["list"] = sheet.id
+        self.save(data)
+
+    def holds(self, sheet: Sheet) -> bool:
+        """Whether a step that is under way corrects this list. Otherwise the annotate skill does."""
+        data, (step, _, name) = self.data or {}, sheet.data["part"].partition("/")
+        part = next((p for p in self.parts(data, step) if p["id"] == name), {}) if data.get("plan") else {}
+        return data.get("phase") == "work" and data["steps"].get(step, {}).get("state") == "doing" and part.get("who") == "you"
 
     def keep_change(self, data: dict, part: dict, own: dict, change: dict, files: tuple = ()) -> None:
         """Add a commit to a substep, if it stays within what the person approved."""
@@ -693,6 +782,14 @@ class Plan:
 
     # ---- the person's side ----------------------------------------------------------------
 
+    def choose_scope(self) -> None:
+        """The person asked for the first run from audit to score, so the usual scope is chosen for them. They can change it until they approve."""
+        data, items = self.need("audit"), self.guide.items()
+        scope = [k for k, f in self.findings().items() if items[k]["state"] == "open" and f["severity"] != "low" and not f.get("found")]
+        calls = list(self.calls())[:1]
+        if scope or calls:
+            self.save(data | {"scope": scope, "calls": calls, "phase": "asking", "since": time.time(), "note": "", "plan": None, "whole": True})
+
     def record(self, body: dict, note: str) -> None:
         act, data = body.get("plan"), self.need()
         phase = data["phase"]
@@ -703,7 +800,7 @@ class Plan:
                 raise Bad("choose at least one problem or one AI call")
             if wrong := [k for k in scope if items.get(k, {}).get("state") not in ("open", "later")] + [c for c in chosen if c not in calls]:
                 raise Bad(f"these cannot be in the plan: {', '.join(map(str, wrong))}")
-            data |= {"scope": scope, "calls": chosen, "phase": "asking", "since": time.time(), "note": note, "plan": None}
+            data |= {"scope": scope, "calls": chosen, "phase": "asking", "since": time.time(), "note": note, "plan": None, "whole": False}
         elif act == "scope" and phase in ("asking", "approve"):
             data |= {"phase": "audit", "since": time.time()}
         elif act == "answers" and phase == "asking" and data["questions"] is not None:
@@ -723,15 +820,18 @@ class Plan:
             if not data.get("app_checked"):
                 raise Bad(OLD_DRAFT + " Ask for changes first, so that it is written again.")
             data |= {"phase": "work", "steps": {s["id"]: {"state": "todo", "note": ""} for s in data["plan"]["steps"]}, "parts": {},
-                     "base": self.guide.git("rev-parse", "HEAD").strip()}
+                     "base": self.guide.git("rev-parse", "HEAD").strip(), "auto": body.get("all") is True}
             self.sort_findings(data)
             self.onward(data)
+        elif act in ("all", "pause") and phase == "work":
+            data["auto"] = act == "all"  # a pause lets the step that is under way finish
         elif act == "draw" and phase in ("approve", "work", "done"):
             data["draw"] = time.time()
         elif phase in ("work", "done") and body.get("step") in data["steps"]:
             self.record_step(data, act, body, note)
         else:
             raise Bad("this is not possible now, or it needs a note")
+        self.advance(data)
         self.save(data)
 
     def record_step(self, data: dict, act: str, body: dict, note: str) -> None:
@@ -778,16 +878,14 @@ class Plan:
             still = [c["label"] for p in self.parts(data, key) for c in self.checks(data, key, p) if c["state"] not in GREEN]
             if still:
                 raise Bad(f"these checks are not green yet: {'; '.join(still)}")
-            step |= {"final": self.freeze(data, key), "state": "done", "note": "", "since": now}
-            self.settle(data, key)
-            self.onward(data)
+            self.keep(data, key)
         elif act == "undo" and state in ("review", "done"):
             later = list(data["steps"])[list(data["steps"]).index(key) + 1:]
             if any(data["steps"][k]["state"] not in ("todo", "ready", "skipped") for k in later):
                 raise Bad("a later step builds on this one; undo that one first")
             step.pop("final", None)
             step |= {"state": "undoing", "note": note, "since": now}
-            data |= {"phase": "work", "closing": ""}
+            data |= {"phase": "work", "closing": "", "auto": False}  # an undone step does not start again by itself
             self.settle(data, key)
         else:
             raise Bad("this is not possible now, or it needs a note")

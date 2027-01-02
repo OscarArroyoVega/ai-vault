@@ -14,9 +14,17 @@ Do not put names, keys, recorded answers or private project details here. This r
 
 ## To fix
 
-Nothing now.
+- **Labelling stops while a collect script waits.** Between "Collect real answers" and running the script, "Check and label" shows only the script, so the other examples of that AI call cannot be judged.
 
 ## Done
+
+### 0.13.0
+
+- **The first run stopped too often and needed people before anything worked.** `implement` is now the full first run: the audit if there is none, a few questions, one approval, then every step by itself. It stops only for a question, a check that is not green, or something only the person can do.
+- **It was not clear which data an LLM made.** Every example says who wrote it (this never changes) and who checked it last. It is on the page, in each line in git, in `DATASET.md`, in the plan and beside each score. "Beta" is gone: it said neither.
+- **Scores of generated and real questions could be mixed up.** Each kind has its own score now.
+- **Checking and growing the data had no place of its own.** The skill `annotate` replaces `evaluate`: check, correct, label, add examples, review with a specialist, score again. The skill `collect` brings in real user interactions.
+- **Generated questions can be copies of each other.** A generated dataset with faults is refused, with the reason, and can be written again with `--replace`. What a person checked is never replaced.
 
 ### 0.12.0
 

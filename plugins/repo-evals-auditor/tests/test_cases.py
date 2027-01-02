@@ -217,7 +217,7 @@ def test_a_dataset_is_checked_for_what_spoils_a_score(feature):
     assert found["Test examples that are nearly copies of another one, and so count double"] == ("warning", ["case5", "copy"])
     assert found["Examples with something that looks like an email, a long number or a secret"] == ("error", ["mail"])
     assert found["Examples without a question, or without what a good answer does"] == ("error", ["empty"])
-    assert found["Invented questions"][0] == "warning" and len(found) == 5
+    assert found["LLM-generated questions"][0] == "warning" and len(found) == 5
     approve(feature, example("only"))
     assert [r["text"].split(":")[0] for r in feature.validate()] == ["Test examples", "Test examples that show a bad answer"]
 

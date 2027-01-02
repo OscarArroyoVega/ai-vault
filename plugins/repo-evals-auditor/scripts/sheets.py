@@ -4,7 +4,7 @@ Each list is one file, .repo-audit/lists/<id>.json, which git ignores. The data 
 that the list names. The person says for each row if it is right, wrong or not sure. What is wrong goes back to Claude, which
 corrects the repository and shows the list again: unchanged rows keep their verdict, and changed ones are checked again.
 
-Like a dataset, a list is a beta until a specialist checked it.
+Like a dataset, a list that an LLM wrote is marked as such, and stays an open task until a specialist checked it.
 """
 import re
 import time

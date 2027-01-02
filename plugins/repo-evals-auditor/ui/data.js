@@ -1,8 +1,11 @@
 /* The data: what the person is asked to do with it and why, and the tab where they label, correct and read it.
    It uses the helpers of guide.html and plan.js, which draw with it. */
-const DATA_TABS = {review: 'Label', examples: 'All data', validate: 'To fix', evals: 'Score', list: '', calls: ''};
-const BY = {claude: 'Claude', developer: 'a developer', specialist: 'a specialist'};
-const SAID = {pass: 'good', fail: 'bad', unsure: 'not sure'};
+const DATA_TABS = {review: 'Check and label', examples: 'All data', add: 'Add examples', validate: 'To fix', evals: 'Score', list: '', calls: ''};
+const BY = {claude: 'an LLM (Claude)', developer: 'a developer', specialist: 'a specialist'};
+const SAID = {pass: 'good', fail: 'bad', unsure: 'not sure', '': 'no answer yet'};
+// Who wrote an example. It never changes, whoever checks it later.
+const FROM = {llm: 'LLM-generated', person: 'Written by a person', existing: 'From an earlier dataset', production: 'From a real user'};
+const fromTag = source => el('span', {class: 'from ' + source}, FROM[source]);
 const big = text => text[0].toUpperCase() + text.slice(1);
 const sum = o => Object.values(o || {}).reduce((a, n) => a + n, 0);
 const listOf = id => (data.lists || []).find(l => l.id === id);
@@ -12,22 +15,26 @@ const TASK = {label: 'data to label', list: 'a list to check', look: 'data to lo
 // A plan from an older version has no guides. What its parts are about still shows.
 const taskOf = x => x.who !== 'you' ? '' : x.guide?.task || (x.checks.some(c => c.by === 'data') ? 'label' : x.feature ? 'look' : 'other');
 const isData = x => !!TASK[taskOf(x)];
-const betaOf = x => (data.pending || []).some(w => w.id === (x.list || x.feature) && w.tab === (x.list ? 'list' : 'review'));
+const waitOf = (id, tab) => (data.pending || []).find(w => w.id === id && w.tab === tab);
+const waitTag = w => w && el('span', {class: 'betatag'}, w.claude === w.total || w.llm === w.total && !w.done ? 'LLM-generated' : 'To check');
+const betaOf = x => waitOf(x.list || x.feature, x.list ? 'list' : 'review');
+// What an LLM generates in a part of the plan, in the same words wherever the part is shown.
+const madeBox = x => x.llm_data && el('div', {class: 'made'}, el('b', {}, 'LLM-generated data'), el('p', {}, x.llm_data.what), x.llm_data.good && el('p', {}, el('b', {}, 'A good answer: '), x.llm_data.good), el('p', {class: 'soft'}, `Every example is marked as LLM-generated, on this page and in git. ${big(x.llm_data.expert)} checks it after this run.`));
 // The plan's own words about a dataset or a list: the part that is under way, or else the last one that has a guide.
 function partFor(id, tab) {
   if (!building()) return null;
   const all = steps().flatMap(s => s.substeps.filter(x => isData(x) && (tab === 'list' ? x.list === id : tab === 'calls' ? taskOf(x) === 'look' : x.feature === id && taskOf(x) === 'label')).map(x => ({s, x})));
   return all.find(({s, x}) => mineNow(s) === x) || all.filter(({x}) => x.guide).pop() || null;
 }
-const expertOf = (id, tab) => (data.pending || []).find(w => w.id === id && w.tab === tab)?.expert || partFor(id, tab)?.x.guide?.expert || 'a specialist';
+const expertOf = (id, tab) => waitOf(id, tab)?.expert || partFor(id, tab)?.x.guide?.expert || 'a specialist';
 const arrowTo = () => el('i', {class: 'to', 'aria-hidden': 'true'}, icon('arrow'));
-// Why this data is needed: where it comes from, what the person does, and what stands on it. Below, the beta and the final check.
+// Why this data is needed: where it comes from, what the person does, and what stands on it. Below, the first version and the final check.
 function purpose(g) {
   const boxes = (kind, list) => el('div', {class: 'col ' + kind}, list.map(t => el('span', {}, t)));
   const lane = (when, who, text, kind) => el('div', {class: 'lane ' + kind}, el('b', {}, when), el('span', {}, who), arrowTo(), el('span', {}, text));
   return el('figure', {class: 'purpose', 'aria-label': `${g.from.join(', ')}, then you, then ${g.to.join(', ')}`},
     el('div', {class: 'chain'}, boxes('from', g.from), arrowTo(), boxes('mine', [{label: 'You judge each answer', list: 'You check each row', look: 'You look at it'}[g.task]]), arrowTo(), boxes('next', g.to)),
-    g.expert && el('div', {class: 'lanes'}, lane('Now', 'You, or Claude for you', 'A beta: enough to build and try everything', 'beta'), lane('Later', big(g.expert), 'The final check: only then a score says something about quality', 'final')));
+    g.expert && el('div', {class: 'lanes'}, lane('Now', 'You, or an LLM for you', 'A first version: enough to build and try everything', 'beta'), lane('Later', big(g.expert), 'The final check: only then a score says something about quality', 'final')));
 }
 function guideBox(x) {
   const g = x.guide;
@@ -79,17 +86,26 @@ const factsOf = (facts, link) => (sum(Object.keys(facts || {}).map(() => 1)) > 0
 const reader = (c, tags) => el('div', {class: 'reader'}, el('div', {class: 'card'}, tags && el('p', {}, tags), eye('Question'), el('div', {class: 'ask'}, reading(c.input)), factsOf(c.facts, c.trace)),
   el('div', {class: c.context ? 'twin' : ''}, c.context && el('div', {class: 'card given'}, eye('What the model was given'), reading(c.context)), el('div', {class: 'card', id: 'answer'}, eye('The answer'), reading(c.output))));
 
-/* ---- who checked it: a beta until somebody did who knows the subject ---- */
-const levelTag = levels => sum(levels) > 0 && (levels.specialist === sum(levels) ? el('span', {class: 'state good'}, 'Checked by a specialist') : el('span', {class: 'betatag'}, 'Beta'));
+/* ---- who wrote it and who checked it ---- */
+const levelTag = (levels, total = sum(levels)) => total > 0 && (levels.specialist === total ? el('span', {class: 'state good'}, 'Checked by a specialist') : el('span', {class: 'betatag'}, levels.developer + levels.specialist ? `${levels.developer + levels.specialist} of ${total} checked by people` : 'Not checked by a person'));
+// Above everything about a dataset, as long as an LLM wrote or judged a part of it.
+function originStrip(f) {
+  const all = sum(f.sources), first = all > 0 && f.levels.claude === all;
+  if (!all || !f.sources.llm && !f.levels.claude) return null;
+  const bar = Object.keys(FROM).filter(k => f.sources[k]).map(k => el('span', {class: 'from ' + k, style: `flex:${f.sources[k]} 1 0`}, `${FROM[k]}: ${f.sources[k]}`));
+  return el('section', {class: 'origin'}, el('div', {}, el('b', {}, first ? f.sources.llm === all ? 'LLM-generated first version' : 'Judged only by an LLM' : 'This dataset is growing'), el('p', {}, first ? 'No person checked it yet. Its score shows that the pipeline works, not how good the answers are.' : `People checked ${all - f.levels.claude} of ${all}, a specialist ${f.levels.specialist}. Generated and real questions have separate scores.`)),
+    el('div', {class: 'mix', role: 'img', 'aria-label': Object.keys(FROM).filter(k => f.sources[k]).map(k => `${FROM[k]}: ${f.sources[k]}`).join(', ')}, bar),
+    el('div', {class: 'do', style: 'margin:0'}, where.tab !== 'review' && f.levels.claude > 0 && el('button', {on: () => toData(f.id, 'review')}, 'Check them'), where.tab !== 'add' && el('button', {on: () => toData(f.id, 'add')}, 'Add real ones')));
+}
 function rolePick(id, tab) {
   const expert = expertOf(id, tab), pick = (k, name) => el('button', {'aria-pressed': String(data.role === k), disabled: busy, on: () => send({role: k})}, name);
   return el('div', {class: 'whois'}, el('span', {class: 'soft'}, 'Who is checking now?'), el('div', {class: 'chips', role: 'group', 'aria-label': 'Who is checking now?'}, pick('developer', 'Developer'), pick('specialist', 'Specialist' + (expert !== 'a specialist' ? `: ${expert}` : ''))));
 }
 // The task that stays open until the specialist did it.
-function laterCard(id, tab, levels) {
-  const all = sum(levels), expert = expertOf(id, tab);
+function laterCard(id, tab, levels, all = sum(levels)) {
+  const expert = expertOf(id, tab);
   if (!all || levels.specialist === all) return null;
-  return el('div', {class: 'card later'}, eye('Open task'), h(3, `Review with ${expert}`), el('p', {}, `${levels.specialist} of ${all} checked. Until then this is a beta${levels.claude ? `, and ${levels.claude === all ? 'all of it was' : levels.claude + ' were'} judged only by Claude` : ''}. You can go on and build everything with it.`),
+  return el('div', {class: 'card later'}, eye('Open task'), h(3, `Review with ${expert}`), el('p', {}, `${levels.specialist} of ${all} checked${levels.claude ? `, and ${levels.claude === all ? 'all of it was' : levels.claude + ' were'} judged only by an LLM` : ''}. You can go on and build with it, but its score says little about quality yet.`),
     data.role === 'specialist' ? el('p', {class: 'soft'}, 'You are checking as the specialist now. Each verdict you give replaces the earlier one.') : el('details', {}, el('summary', {}, 'How the review works'), el('p', {}, `Sit down together at this page. The specialist judges each one without seeing the earlier verdict, and can correct the texts.`), el('div', {class: 'do', style: 'margin-bottom:12px'}, el('button', {disabled: busy, on: () => send({role: 'specialist'})}, 'The specialist is here, start'))));
 }
 // What the plan asks for here, above the work itself.
@@ -109,21 +125,21 @@ const dataTab = id => !feature(id)?.now && feature(id)?.report.some(r => r.level
 const placeOf = x => taskOf(x) === 'list' && x.list ? {tab: 'list', id: x.list} : taskOf(x) === 'label' && x.feature ? {tab: dataTab(x.feature), id: x.feature} : taskOf(x) === 'look' && data.plan.project ? {tab: 'calls'} : null;
 function dataView() {
   const p = data.plan, ids = [...new Set([...p.calls, ...(data.features || []).map(f => f.id)])], lists = data.lists || [], reads = !!(p.project && p.viewer), now = active();
-  if (!ids.length && !lists.length && !reads) return [el('section', {class: 'dark glow'}, eye('Data'), h(1, 'No data ', dim('to look at yet')), el('p', {}, 'This is where you read answers, label them, correct them and check lists. ' + (p.phase === 'before' ? 'It begins after the audit and the plan.' : 'Choose an AI call for the plan first.')))];
+  if (!ids.length && !lists.length && !reads) return [el('section', {class: 'dark glow'}, eye('Data'), h(1, 'No data ', dim('to look at yet')), el('p', {}, 'This is where people check, label and correct the examples, and add new ones. ' + (p.phase === 'before' ? 'The first ones are generated by an LLM, after the audit and the plan.' : ['audit', 'asking', 'planning', 'approve'].includes(p.phase) ? 'The plan generates the first ones with an LLM.' : 'The plan covers no AI call.')))];
   let at = where;
   if (where.tab === 'data' || where.tab === 'list' && !listOf(where.id) || where.tab === 'calls' && !reads) at = now && mineNow(now) && placeOf(mineNow(now)) || (ids.length ? {tab: 'review', id: ids.find(i => feature(i)?.now) || ids[0]} : lists.length ? {tab: 'list', id: lists[0].id} : {tab: 'calls'});
   else if (!['list', 'calls'].includes(where.tab) && !ids.includes(where.id)) at = {tab: where.tab, id: ids.find(i => feature(i)?.now) || ids[0]};
   Object.assign(where, at);
   const {tab, id} = at, on = (t, i) => t === 'calls' ? tab === 'calls' : t === 'list' ? tab === 'list' && id === i : !['list', 'calls'].includes(tab) && id === i;
-  const set = (t, i, name, levels, waits) => el('button', {'aria-pressed': String(on(t, i)), on: () => go({tab: t, id: i})}, name, sum(levels) > 0 && sum(levels) > levels.specialist && el('span', {class: 'betatag'}, 'Beta'), waits && ' ●');
-  const chips = el('div', {class: 'chips sets', role: 'group', 'aria-label': 'Data'}, ids.map(i => set('review', i, callName(i), feature(i)?.levels, feature(i)?.report.some(r => r.level === 'error'))), lists.map(l => set('list', l.id, l.title, l.levels, l.state === 'ready' && l.count.open + l.count.fail > 0)), reads && set('calls', '', 'Recorded calls'));
+  const set = (t, i, name, waits) => el('button', {'aria-pressed': String(on(t, i)), on: () => go({tab: t, id: i})}, name, waitTag(waitOf(i, t)), waits && ' ●');
+  const chips = el('div', {class: 'chips sets', role: 'group', 'aria-label': 'Data'}, ids.map(i => set('review', i, callName(i), feature(i)?.report.some(r => r.level === 'error'))), lists.map(l => set('list', l.id, l.title, l.state === 'ready' && l.count.open + l.count.fail > 0)), reads && set('calls', '', 'Recorded calls'));
   if (tab === 'calls') return [chips, askStrip('', 'calls'), ...callsView()];
   if (tab === 'list') return [chips, askStrip(id, 'list'), rolePick(id, 'list'), ...listView(listOf(id))];
   const f = feature(id);
   if (!f) return [chips, askStrip(id, 'review'), startBox(id)];
-  return [chips, askStrip(id, 'review'), f.state === 'ready' && el('div', {class: 'auditbar'}, parts(f, tab), rolePick(id, 'review')), ...({review: reviewView, examples: examplesView, validate: validateView, evals: evalsView})[tab]().flat(9)];
+  return [chips, askStrip(id, 'review'), originStrip(f), f.state === 'ready' && el('div', {class: 'auditbar'}, parts(f, tab), rolePick(id, 'review')), ...({review: reviewView, examples: examplesView, add: addView, validate: validateView, evals: evalsView})[tab]().flat(9)];
 }
-const parts = (f, tab) => el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the data'}, ['review', 'examples', 'validate', 'evals'].map(k => el('button', {'aria-pressed': String(k === tab), on: () => toData(f.id, k)}, DATA_TABS[k], k === 'validate' && f.report.some(r => r.level === 'error') && ' ●')));
+const parts = (f, tab) => el('div', {class: 'chips', role: 'group', 'aria-label': 'Part of the data'}, ['review', 'examples', 'add', 'validate', 'evals'].map(k => el('button', {'aria-pressed': String(k === tab), on: () => toData(f.id, k)}, DATA_TABS[k], k === 'validate' && f.report.some(r => r.level === 'error') && ' ●')));
 
 // The one sentence by which every answer is judged, with an example and a proposal to begin from.
 function goodField(key, set, proposal) {
@@ -134,10 +150,9 @@ function goodField(key, set, proposal) {
 function startBox(id) {
   const c = (data.observe?.calls || []).find(x => x.id === id), key = 'call' + id, d = drafted(key), open = ['work', 'done'].includes(data.plan.phase);
   if (!c || !open) return el('section', {class: 'dark glow'}, eye('Data'), h(1, callName(id)), el('p', {}, 'Its answers are collected when the plan reaches the step for this data.'));
-  const start = main('Collect its answers', () => send({feature: id, act: 'start', good: d.good, made: !!d.made})), set = () => { start.disabled = busy || !(d.good || '').trim(); };
-  const made = el('input', {type: 'checkbox', id: 'made', on: () => { d.made = made.checked; save(); }}); made.checked = !!d.made;
+  const begin = made => send({feature: id, act: 'start', good: d.good, made}), start = main('Collect real answers', () => begin(false)), invent = el('button', {on: () => begin(true)}, 'No users yet: let an LLM generate them'), set = () => { start.disabled = invent.disabled = busy || !(d.good || '').trim(); };
   const out = [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('Data'), h(1, callName(id)), el('p', {}, data.plan.calls.includes(id) ? 'First you say what a good answer is. Then the answers are collected, and you judge them one by one.' : 'The plan does not need this one. You can collect and judge its answers anyway.')),
-    el('section', {class: 'card asked'}, goodField(key, set, partFor(id, 'review')?.x.guide?.good), el('label', {class: 'check', style: 'margin:18px 0 14px'}, made, 'It has no users yet, so invent the questions'), el('p', {class: 'soft'}, 'Next, Claude writes a small script that collects the answers. You see it first, and run it yourself.'), el('div', {class: 'do'}, start), fails())];
+    el('section', {class: 'card asked'}, goodField(key, set, partFor(id, 'review')?.x.guide?.good), el('p', {class: 'soft', style: 'margin-top:14px'}, 'Real answers: Claude writes a small script that collects them. You see it first, and run it yourself. Generated ones: Claude invents questions, asks your software, and marks all of it as LLM-generated. That calls your model.'), el('div', {class: 'do'}, start, invent), fails())];
   set();
   return out;
 }
@@ -163,11 +178,12 @@ function reviewView() {
   const got = pickFeature('review', 'Review', 'You read its recorded answers one at a time and say if they are good. The ones you approve become the examples of an eval.');
   if (Array.isArray(got)) return got;
   const {f, chips} = got, act = (act, more = {}) => send({feature: f.id, act, ...more});
+  if (f.generate) return [chips, el('section', {class: 'dark glow atwork'}, spinner('big'), eye(f.name), h(1, 'An LLM is generating examples'), el('p', {}, 'Claude invents questions, asks your software and judges the answers. Every example is marked as LLM-generated.'))];
   if (f.state === 'collecting') return [chips, el('section', {class: 'dark glow'}, eye(f.name), h(1, 'Claude is writing the script'), el('p', {}, 'It collects the answers you will judge. You see it before anything runs, and you run it yourself.'))];
   if (f.state === 'stuck' || f.state === 'script') return scriptView(f, act, chips);
   const now = f.now, total = f.cases, n = f.examples.tuning + f.examples.test, left = total - f.judged, expert = expertOf(f.id, 'review');
-  const draft = data.role !== 'specialist' && (left > 0 || f.draft) && el('div', {class: 'card'}, eye('Faster'), h(3, f.draft ? 'Claude is labelling them' : 'Let Claude make a first version'), el('p', {}, f.draft ? 'You can go on with yours. What you judge yourself stays yours.' : `Claude judges what is left, ${plural(left, 'answer')}, by your description of a good answer. That is enough to build and try everything else. It stays marked as a beta, and the review with ${expert} stays open.`),
-    !f.draft && [el('p', {class: 'soft'}, 'This sends the texts of these answers to Anthropic.'), el('button', {disabled: busy, on: () => act('draft')}, 'Label them as a beta')]);
+  const draft = data.role !== 'specialist' && (left > 0 || f.draft) && el('div', {class: 'card'}, eye('Faster'), h(3, f.draft ? 'Claude is labelling them' : 'Let an LLM label them first'), el('p', {}, f.draft ? 'You can go on with yours. What you judge yourself stays yours.' : `Claude judges what is left, ${plural(left, 'answer')}, by your description of a good answer. Each one is marked as judged by an LLM until a person checks it, and the review with ${expert} stays open.`),
+    !f.draft && [el('p', {class: 'soft'}, 'This sends the texts of these answers to Anthropic.'), el('button', {disabled: busy, on: () => act('draft')}, 'Let Claude label them')]);
   const progress = el('div', {class: 'card'}, eye('Progress'), h(3, `${f.judged} of ${total} answers judged`), el('div', {class: 'meter'}, el('span', {style: `width:${total ? f.judged / total * 100 : 0}%`})),
     el('p', {}, `${plural(n, 'example')}: ${f.examples.test} to test, ${f.examples.tuning} to tune. `, f.examples.test < 20 ? 'Below about 20 test examples a score says little.' : 'Enough for a first eval.'),
     f.examples.test > 0 && f.verdicts.fail < 5 && el('p', {}, `Only ${f.verdicts.fail} of the test examples show${f.verdicts.fail === 1 ? 's' : ''} a bad answer. At least 5 are needed to see if the grader notices them.`),
@@ -177,8 +193,8 @@ function reviewView() {
     el('details', {}, el('summary', {}, 'A second opinion from Claude'), el('p', {}, 'Claude judges the answers too, and you see its verdict after giving yours. This sends their texts to Anthropic.'),
       el('div', {class: 'do', style: 'margin-bottom:12px'}, el('button', {disabled: busy || !!f.suggest, on: () => act('suggest')}, f.suggest ? 'Claude is reading them' : f.claude.ready ? 'Judge the new ones too' : 'Ask for it'))));
   const side = [draft, laterCard(f.id, 'review', f.levels), progress, f.problem && el('div', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem))];
-  if (!now) return [chips, el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye(f.name), h(1, total || n ? 'Every answer ' : 'No answers ', dim(total || n ? 'is judged' : 'are left')), el('p', {}, n ? 'Look through all data to correct something, or go on with the plan.' : 'Get newer answers to go on.')), el('div', {class: 'do', style: 'margin:0'}, n > 0 && main('See all data', () => toData(f.id, 'examples')), el('button', {on: () => act('more')}, 'Get newer answers'))), el('div', {class: 'facts cards'}, side)];
-  const c = now.case, key = f.id + c.id + now.step + f.again + (now.before?.by || ''), d = drafted(key), own = c.source === 'made';
+  if (!now) return [chips, el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye(f.name), h(1, total || n ? 'Every answer ' : 'No answers ', dim(total || n ? 'is judged' : 'are left')), el('p', {}, n ? 'Look through all data to correct something, run the eval again, or add what real users ask.' : 'Add examples to go on.')), el('div', {class: 'do', style: 'margin:0'}, n > 0 && main('See all data', () => toData(f.id, 'examples')), el('button', {on: () => toData(f.id, 'add')}, 'Add examples'))), el('div', {class: 'facts cards'}, side)];
+  const c = now.case, key = f.id + c.id + now.step + f.again + (now.before?.by || ''), d = drafted(key), own = ['llm', 'person'].includes(c.source), bare = c.answer === 'none';
   const put = (name, text) => { d[name] = text; save(); draw(); }, good = el('p', {class: 'goal'}, el('b', {}, 'Good means: '), f.good);
   const clean = el('input', {type: 'checkbox', id: 'clean'}); clean.checked = own || !!d.clean;
   const sent = () => ({input: d.input, context: d.context, output: d.output, expected: d.expected, clean: true});
@@ -186,7 +202,7 @@ function reviewView() {
     return el('div', {class: 'form'}, field(key, 'expected', 'What does a good answer to this question say?', first, set), reuse(f.goals, t => put('expected', t), 'Use again:'),
       el('details', {}, el('summary', {}, 'Correct the texts'), el('div', {class: 'form', style: 'padding-bottom:14px'}, field(key, 'input', 'Question', c.input, set), field(key, 'context', 'What the model was given', c.context, set), field(key, 'output', 'The answer', c.output, set))),
       !own && el('label', {class: 'check'}, clean, 'No name or other personal data is left. This text goes into git.')); };
-  const verdicts = (pick, on) => [['pass', 'Good', 'P'], ['fail', 'Bad', 'F'], ['unsure', 'Not sure', 'U']].map(([v, name, k]) => el('button', {id: v, class: 'verdict ' + v, 'aria-pressed': on === undefined ? null : String(on === v), disabled: busy, on: () => pick(v)}, name, el('kbd', {}, k)));
+  const verdicts = (pick, on) => (bare ? [['pass', 'Yes, keep it', 'P'], ['unsure', 'Not sure', 'U']] : [['pass', 'Good', 'P'], ['fail', 'Bad', 'F'], ['unsure', 'Not sure', 'U']]).map(([v, name, k]) => el('button', {id: v, class: 'verdict ' + v, 'aria-pressed': on === undefined ? null : String(on === v), disabled: busy, on: () => pick(v)}, name, el('kbd', {}, k)));
   let box;
   if (now.step === 'judge') {
     const say = v => v === 'fail' && !d.note.trim() ? $('note').focus() : act('judge', {case: c.id, verdict: v, note: d.note});
@@ -195,35 +211,35 @@ function reviewView() {
     const b = now.before, keep = main('Save, next one', () => act('review', {case: c.id, verdict: d.v, note: d.note, example: sent()}), {id: 'keep'}), set = () => { keep.disabled = busy || d.v === 'fail' && !d.note.trim() && b.verdict !== 'fail' || d.v !== 'unsure' && (!clean.checked || !(d.expected || '').trim() || !(d.input || '').trim()); };
     // The earlier verdict comes after the new one, so that it does not lead the person.
     const pick = v => { d.v = v; if (v === 'fail' && b.verdict === 'fail' && !d.note) d.note = b.why || ''; save(); draw(); };
-    box = el('div', {class: 'card', id: 'judge'}, eye(data.role === 'specialist' ? 'The specialist’s verdict' : 'Check what Claude labelled'), h(3, 'Is this a good answer?'), good, el('div', {class: 'do verdicts'}, verdicts(pick, d.v || '')),
-      !d.v ? el('p', {class: 'soft', style: 'margin-top:12px'}, `${big(BY[b.by])} judged it before. You see that after choosing.`) : [el('p', {class: 'earlier ' + (d.v === b.verdict ? 'same' : 'other')}, el('b', {}, `${big(BY[b.by])} said ${SAID[b.verdict]}. `), b.why || '', d.v !== b.verdict && d.v !== 'unsure' && ' Your verdict replaces it.'),
+    box = el('div', {class: 'card', id: 'judge'}, eye(data.role === 'specialist' ? 'The specialist’s verdict' : 'Check what an LLM labelled'), h(3, bare ? 'Is this a good example to test with?' : 'Is this a good answer?'), good, el('div', {class: 'do verdicts'}, verdicts(pick, d.v || '')),
+      !d.v ? el('p', {class: 'soft', style: 'margin-top:12px'}, `${big(BY[b.by])} judged it before. You see that after choosing.`) : [el('p', {class: 'earlier ' + (bare || d.v === b.verdict ? 'same' : 'other')}, el('b', {}, bare ? `${big(BY[b.by])} added it, without an answer of your software. ` : `${big(BY[b.by])} said ${SAID[b.verdict]}. `), b.why || '', c.answer === 'llm' && ' The LLM also wrote this answer itself, to see if the grader notices it.', !bare && d.v !== b.verdict && d.v !== 'unsure' && ' Your verdict replaces it.'),
         d.v === 'unsure' ? el('p', {}, data.role === 'specialist' ? 'An example that nobody can judge is taken out of the dataset.' : `It stays as it is, and waits for ${expert}.`) : [noteBox(key, d.v === 'fail' ? 'What is wrong?' : 'A remark (optional)', set), el('div', {style: 'height:12px'}), form(b.expected, set)], el('div', {class: 'do'}, keep)], fails());
     set();
   } else {
     const said = now.label.verdict, keep = main('Save as an example, next', () => act('example', {case: c.id, example: sent()}), {id: 'keep'}), set = () => { keep.disabled = busy || !clean.checked || !(d.expected || '').trim() || !(d.input || '').trim(); };
     box = el('div', {class: 'card'}, eye(`You said: ${SAID[said]}`), now.label.note && el('p', {}, now.label.note), now.suggested && el('p', {class: 'earlier ' + (now.suggested.verdict === said ? 'same' : 'other')}, el('b', {}, `Claude said ${SAID[now.suggested.verdict]}. `), now.suggested.reason),
-      h(3, 'Keep it as an example?'), el('p', {class: 'soft'}, 'The eval asks this question again later and compares the new answer with what you write here.'), form('', set), el('div', {class: 'do'}, keep, el('button', {disabled: busy, on: () => act('skip', {case: c.id})}, 'Do not keep it'), el('button', {disabled: busy, on: () => act('reopen', {case: c.id})}, 'Change my verdict')), fails());
+      h(3, 'Keep it as an example?'), el('p', {class: 'soft'}, 'The eval asks this question again later and compares the new answer with what you write here.'), form(c.expected || '', set), el('div', {class: 'do'}, keep, el('button', {disabled: busy, on: () => act('skip', {case: c.id})}, 'Do not keep it'), el('button', {disabled: busy, on: () => act('reopen', {case: c.id})}, 'Change my verdict')), fails());
     set();
   }
-  const tags = [el('span', {class: 'tag'}, WHY[c.source]), el('span', {class: 'tag'}, PLACE[c.pool]), c.date && el('span', {class: 'tag'}, c.date.slice(0, 10)), (c.signals || []).map(s => el('span', {class: 'tag high'}, s.replaceAll('_', ' ')))];
+  const tags = [fromTag(c.source), c.source === 'production' && el('span', {class: 'tag'}, PLACE[c.pool]), c.date && el('span', {class: 'tag'}, c.date.slice(0, 10)), (c.signals || []).map(s => el('span', {class: 'tag high'}, s.replaceAll('_', ' ')))];
   return [chips, el('div', {class: 'work wideside'}, el('aside', {class: 'side stack'}, box, side), el('div', {class: 'rest', style: 'grid-row:1/3'}, reader(c, tags)))];
 }
 
 /* ---- all data: look through it and correct it ---- */
-const SIDES = {all: ['Examples', () => true], test: ['Test', e => e.split === 'test'], tuning: ['Tuning', e => e.split === 'tuning'], bad: ['Bad answers', e => e.verdict === 'fail'], beta: ['Not checked by a specialist', e => e.checked !== 'specialist'], aside: ['Judged, not kept', () => false]};
+const SIDES = {all: ['Examples', () => true], test: ['Test', e => e.split === 'test'], tuning: ['Tuning', e => e.split === 'tuning'], bad: ['Bad answers', e => e.verdict === 'fail'], llm: ['LLM-generated', e => e.source === 'llm'], real: ['From real users', e => e.source === 'production'], people: ['Added by people', e => ['person', 'existing'].includes(e.source)], beta: ['Not checked by a person', e => e.checked === 'claude'], aside: ['Judged, not kept', () => false]};
 let side = 'all', looked = '';
 function examplesView() {
   const f = feature(where.id) || data.features[0], act = (act, more) => send({feature: f.id, act, ...more}), has = e => !looked || [e.input, e.output, e.expected, e.why, e.note].some(t => (t || '').toLowerCase().includes(looked.toLowerCase()));
   if (!f.approved.length && !f.aside.length) return [el('section', {class: 'dark glow'}, eye('All data'), h(1, 'Nothing ', dim('is judged yet')), el('p', {}, 'Label some answers first. They appear here, and you can correct each one.'), main('Label', () => toData(f.id, 'review')))];
   const wipe = key => () => { if (!error) { delete draft[key]; save(); draw(); } };
   const one = e => {
-    const key = 'example' + e.id + e.checked, d = drafted(key), own = e.source === 'made', clean = el('input', {type: 'checkbox', id: 'clean' + e.id});
+    const key = 'example' + e.id + e.checked, d = drafted(key), own = ['llm', 'person'].includes(e.source), bare = e.answer === 'none', clean = el('input', {type: 'checkbox', id: 'clean' + e.id});
     d.v ??= e.verdict; d.why ??= e.why || ''; clean.checked = own || !!d.clean;
-    const keep = main('Save the correction', () => act('review', {case: e.id, verdict: d.v, note: d.why, example: {input: d.input, context: d.context, output: d.output, expected: d.expected, clean: true}}).then(wipe(key))), gone = el('button', {on: () => act('remove', {case: e.id, note: d.reason}).then(wipe(key))}, 'Take it out');
+    const keep = main('Save the correction', () => act('review', {case: e.id, verdict: bare ? 'pass' : d.v, note: d.why, example: {input: d.input, context: d.context, output: d.output, expected: d.expected, clean: true}}).then(wipe(key))), gone = el('button', {on: () => act('remove', {case: e.id, note: d.reason}).then(wipe(key))}, 'Take it out');
     const set = () => { keep.disabled = busy || !clean.checked || d.v === 'fail' && !(d.why || '').trim(); gone.disabled = busy || !(d.reason || '').trim(); };
     clean.addEventListener('change', () => { d.clean = clean.checked; save(); set(); });
-    const box = el('details', {}, el('summary', {}, el('span', {class: 'row'}, el('span', {}, e.input.slice(0, 140)), el('span', {}, el('span', {class: 'tag ' + (e.verdict === 'pass' ? 'pass' : 'high')}, SAID[e.verdict]), ' ', el('span', {class: 'tag'}, e.split), ' ', el('span', {class: 'by ' + e.checked}, e.checked === 'specialist' ? 'specialist ✓' : e.checked)), el('span', {class: 'soft'}, 'A good answer: ' + e.expected.slice(0, 160)))),
-      el('div', {class: 'form', style: 'padding-bottom:18px'}, reader(e), el('div', {}, el('b', {}, 'The verdict'), el('div', {class: 'chips', style: 'margin-top:6px', role: 'group', 'aria-label': 'The verdict'}, ['pass', 'fail'].map(v => el('button', {'aria-pressed': String(d.v === v), on: () => { d.v = v; save(); draw(); }}, big(SAID[v]))))),
+    const box = el('details', {}, el('summary', {}, el('span', {class: 'row'}, el('span', {}, e.input.slice(0, 140)), el('span', {}, el('span', {class: 'tag ' + ({pass: 'pass', fail: 'high'}[e.verdict] || '')}, SAID[e.verdict]), ' ', el('span', {class: 'tag'}, e.split), ' ', fromTag(e.source), ' ', el('span', {class: 'by ' + e.checked}, {claude: 'not checked by a person', developer: 'checked by a developer', specialist: 'checked by a specialist ✓'}[e.checked])), el('span', {class: 'soft'}, 'A good answer: ' + e.expected.slice(0, 160)))),
+      el('div', {class: 'form', style: 'padding-bottom:18px'}, el('p', {class: 'soft'}, e.label + '.', e.answer === 'llm' && ' The LLM also wrote the answer itself.'), reader(e), !bare && el('div', {}, el('b', {}, 'The verdict'), el('div', {class: 'chips', style: 'margin-top:6px', role: 'group', 'aria-label': 'The verdict'}, ['pass', 'fail'].map(v => el('button', {'aria-pressed': String(d.v === v), on: () => { d.v = v; save(); draw(); }}, big(SAID[v]))))),
         field(key, 'why', d.v === 'fail' ? 'What is wrong with the answer' : 'Remark (optional)', e.why, set), field(key, 'expected', 'What a good answer says', e.expected, set), el('details', {}, el('summary', {}, 'Correct the texts'), el('div', {class: 'form', style: 'padding-bottom:14px'}, field(key, 'input', 'Question', e.input, set), field(key, 'context', 'What the model was given', e.context, set), field(key, 'output', 'The answer', e.output, set))),
         !own && el('label', {class: 'check'}, clean, 'No name or other personal data is left. This text goes into git.'), e.checked === 'specialist' && data.role !== 'specialist' && el('p', {class: 'err'}, 'A specialist checked this one. If you change it, they have to check it again.'), el('div', {class: 'do', style: 'margin:0'}, keep),
         el('details', {}, el('summary', {}, 'Take it out of the dataset'), field(key, 'reason', 'Why?', '', set), el('div', {class: 'do', style: 'margin-bottom:12px'}, gone))));
@@ -233,14 +249,35 @@ function examplesView() {
   const rest = c => el('details', {}, el('summary', {}, el('span', {class: 'row'}, el('span', {}, c.input.slice(0, 140)), el('span', {}, el('span', {class: 'tag'}, SAID[c.verdict]), ' ', el('span', {class: 'by ' + c.by}, c.by)), c.note && el('span', {class: 'soft'}, c.note))), el('div', {class: 'form', style: 'padding-bottom:18px'}, reader(c), el('div', {class: 'do', style: 'margin:0'}, el('button', {disabled: busy, on: () => act('reopen', {case: c.id}).then(() => error || toData(f.id, 'review'))}, 'Judge it again'))));
   const shown = side === 'aside' ? f.aside.filter(has) : f.approved.filter(SIDES[side][1]).filter(has), find = el('input', {type: 'search', id: 'find', placeholder: 'Find a word', 'aria-label': 'Find a word'});
   find.value = looked; find.addEventListener('input', () => { looked = find.value; draw(); });
-  return [el('div', {class: 'auditbar'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'Which ones'}, Object.entries(SIDES).map(([k, [name, test]]) => el('button', {'aria-pressed': String(side === k), on: () => { side = k; draw(); }}, `${name} ${k === 'aside' ? f.aside.length : f.approved.filter(test).length}`))), find),
+  return [el('div', {class: 'auditbar'}, el('div', {class: 'chips', role: 'group', 'aria-label': 'Which ones'}, Object.entries(SIDES).filter(([k, [, test]]) => ['all', side].includes(k) || (k === 'aside' ? f.aside.length : f.approved.some(test))).map(([k, [name, test]]) => el('button', {'aria-pressed': String(side === k), on: () => { side = k; draw(); }}, `${name} ${k === 'aside' ? f.aside.length : f.approved.filter(test).length}`))), find),
     el('section', {}, el('div', {class: 'card'}, shown.length ? shown.map(side === 'aside' ? rest : one) : el('p', {}, 'None.'), fails()), el('p', {class: 'soft', style: 'margin-top:10px'}, 'Open one to read it and correct it. Whether an example tests or tunes is drawn by lot, so that nobody can pick it.', f.removed > 0 && ` ${plural(f.removed, 'example')} taken out so far.`)), laterCard(f.id, 'review', f.levels)];
+}
+/* ---- add: by hand, from real users, from a dataset that exists, or generated ---- */
+function addView() {
+  const f = feature(where.id) || data.features[0], key = 'add' + f.id, d = drafted(key), act = (act, more) => send({feature: f.id, act, ...more}), at = f.taken?.at;
+  const clean = el('input', {type: 'checkbox', id: 'addclean', on: () => { d.clean = clean.checked; save(); set(); }}); clean.checked = !!d.clean;
+  const add = main('Add this example', () => act('add', {example: {input: d.input, expected: d.expected, context: d.context, output: d.output, verdict: d.v || '', why: d.why, clean: true}}).then(() => { if (!error) { draft[key] = {note: '', added: (d.added || 0) + 1}; save(); draw(); } }));
+  const set = () => { const has = k => !!(d[k] || '').trim(); add.disabled = busy || !clean.checked || !has('input') || !has('expected') || has('output') && (!d.v || d.v === 'fail' && !has('why')); };
+  const ask = (name, title, text, label, button, on) => { const k = `${key} ${name}`; return el('div', {class: 'card'}, fromTag(name), h(3, title), el('p', {}, text), field(k, 'note', label, ''), el('div', {class: 'do'}, el('button', {disabled: busy, on: () => on((drafted(k).note || '').trim()).then(() => { if (!error) { delete draft[k]; save(); toData(f.id, 'review'); } })}, button))); };
+  const out = [el('div', {class: 'work wideside'}, el('div', {class: 'rest', style: 'grid-row:1/3'}, el('section', {class: 'card'}, fromTag('person'), h(2, 'Write one yourself'), el('p', {}, 'A case you know from your work: what somebody asks, and what a good answer does. Whether it tests or tunes is drawn by lot.'),
+        d.added > 0 && el('p', {class: 'earlier same', role: 'status'}, `${plural(d.added, 'example')} added. Write the next one.`),
+        el('div', {class: 'form'}, field(key, 'input', 'What does the user ask?', '', set), field(key, 'expected', 'What does a good answer say?', '', set), reuse(f.goals, t => { d.expected = t; save(); draw(); }, 'Use again:'),
+          el('details', {}, el('summary', {}, 'More: what the model is given, or an answer it gave (optional)'), el('div', {class: 'form', style: 'padding-bottom:14px'}, field(key, 'context', 'What the model is given besides the question', '', set), field(key, 'output', 'An answer that your software gave', '', set),
+            el('div', {}, el('b', {}, 'If you gave an answer: was it good?'), el('div', {class: 'chips', style: 'margin-top:6px', role: 'group', 'aria-label': 'Was the answer good?'}, ['pass', 'fail'].map(v => el('button', {'aria-pressed': String(d.v === v), on: () => { d.v = v; save(); draw(); }}, big(SAID[v]))))), d.v === 'fail' && field(key, 'why', 'What is wrong with it?', '', set))),
+          el('label', {class: 'check'}, clean, 'No name or other personal data is in it. This text goes into git.'), el('div', {class: 'do', style: 'margin:0'}, add)), fails())),
+      el('aside', {class: 'side stack'},
+        ask('production', 'Bring in real user interactions', `Claude writes a script that reads your recorded answers, and you run it. Then you judge them under “Check and label”. ${at ? `Last time: ${new Date(at * 1000).toLocaleDateString('en', {day: 'numeric', month: 'long'})}.` : 'These say the most about quality.'}`, 'Which period or which cases? (optional)', 'Collect real answers', note => act('collect', {from: 'production', note})),
+        f.script && !f.made && el('div', {class: 'card'}, h(3, 'Same script, newer answers'), el('div', {class: 'do'}, el('button', {disabled: busy, on: () => act('more').then(() => error || toData(f.id, 'review'))}, 'Show me the script again'))),
+        ask('existing', 'Use a dataset you already have', 'Claude brings your examples into this format, and people check them here like any other.', 'Where is it?', 'Bring it in', note => act('collect', {from: 'existing', note})),
+        ask('llm', 'Let an LLM generate more', 'Useful for rare cases that no user asked yet. They stay marked as LLM-generated. This calls your model.', 'What is missing? For example: questions it should refuse', 'Generate more', note => act('generate', {note}))))];
+  set();
+  return out;
 }
 function validateView() {
   const f = feature(where.id) || data.features[0], errors = f.report.filter(r => r.level === 'error').length, n = f.approved.length, unread = f.approved.filter(e => !e.clean);
   const cases = r => r.cases.map(id => f.approved.find(e => e.id === id)).filter(Boolean);
   return [el('section', {class: 'dark glow', style: 'margin-bottom:18px'}, eye('To fix'), n ? errors ? h(1, plural(errors, 'thing'), ' ', dim('to correct')) : h(1, 'This dataset ', dim('can be used')) : h(1, 'Nothing ', dim('to check yet')), el('p', {}, n ? 'Checked again after every change: missing texts, personal data, copies between the two sides, copies inside the test, size and balance. It does not check if the verdicts are right: only people can.' : 'Label some answers first.')),
-    unread.length > 0 && el('section', {class: 'card', style: 'margin-bottom:18px'}, h(3, 'Read these for names and addresses'), el('p', {}, `Claude made ${plural(unread.length, 'example')} from answers of real users. These texts go into git, so a person has to read them first. Correct a text under “All data”.`), unread.map(e => el('details', {}, el('summary', {}, e.input.slice(0, 120)), reader(e))), el('div', {class: 'do'}, el('button', {disabled: busy, on: () => send({feature: f.id, act: 'clean'})}, 'I read them all: no personal data is left')), fails()),
+    unread.length > 0 && el('section', {class: 'card', style: 'margin-bottom:18px'}, h(3, 'Read these for names and addresses'), el('p', {}, `An LLM labelled ${plural(unread.length, 'example')} from answers of real users. These texts go into git, so a person has to read them first. Correct a text under “All data”.`), unread.map(e => el('details', {}, el('summary', {}, e.input.slice(0, 120)), reader(e))), el('div', {class: 'do'}, el('button', {disabled: busy, on: () => send({feature: f.id, act: 'clean'})}, 'I read them all: no personal data is left')), fails()),
     n > 0 && el('section', {class: 'card'}, el('ul', {class: 'finds'}, f.report.map(r => el('li', {}, el('span', {class: 'level ' + r.level, role: 'img', 'aria-label': r.level === 'error' ? 'to correct' : 'good to know'}, r.level === 'error' ? '✕' : '!'), el('div', {style: 'flex:1'}, r.text + '.', cases(r).length > 0 && el('details', {style: 'border:0'}, el('summary', {}, 'Which ones'), cases(r).map(e => el('p', {class: 'case'}, `${e.split}: ${e.input.slice(0, 200)}`)))))),
         !f.report.length && el('li', {}, el('span', {class: 'level fine', 'aria-hidden': 'true'}, '✓'), 'Nothing to correct.')), errors > 0 && el('div', {class: 'do'}, el('button', {on: () => toData(f.id, 'examples')}, 'Correct them'))), laterCard(f.id, 'review', f.levels)];
 }
@@ -264,9 +301,9 @@ function listView(l) {
       fixing ? el('p', {}, spinner(), ` Claude is correcting ${plural(wrong, 'row')}. Then you check only what changed.`) : !all ? el('p', {}, 'Answer the question for each row. You can stop and come back: every verdict is saved.')
         : wrong ? [el('p', {}, `${plural(wrong, 'row')} to correct. Claude changes the file, and you check the changed rows again.`), el('div', {class: 'do'}, main(`Send ${plural(wrong, 'correction')} to Claude`, () => send({list: l.id, act: 'correct'}), {disabled: busy}))]
         : [el('p', {}, el('b', {}, 'Every row has a verdict, and none is wrong. '), !turn && role === 'specialist' && 'Thank you.'), !own.length && building() && el('div', {class: 'do'}, el('button', {on: () => go({tab: 'plan'})}, 'Back to the plan')), own.map(c => el('div', {class: 'do'}, main('Done: ' + c.label, () => tick(at.s, `${at.x.path}/${c.id}`, c).then(() => error || go({tab: 'plan', step: at.s.id})), {disabled: busy})))], fails()),
-    role !== 'specialist' && (l.count.open > 0 || l.draft) && !fixing && el('div', {class: 'card'}, eye('Faster'), h(3, l.draft ? 'Claude is checking the rows' : 'Let Claude check them first'), el('p', {}, l.draft ? 'You can go on with yours.' : 'Good enough to go on with the plan. Claude also wrote this list, so its own check finds less than yours. It stays marked as a beta.'), !l.draft && el('button', {disabled: busy, on: () => send({list: l.id, act: 'draft'})}, 'Check them as a beta')),
-    laterCard(l.id, 'list', l.levels));
-  return [el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye('For each row'), h(1, l.question), el('p', {class: 'soft'}, `${l.title}. The data is in `, el('code', {}, l.file), levelTag(l.levels)))), el('div', {class: 'work'}, panel, el('ol', {class: 'entries', style: 'grid-row:1/3'}, rows.map(one)))];
+    turn && role !== 'specialist' && (l.count.open > 0 || l.draft) && !fixing && el('div', {class: 'card'}, eye('Faster'), h(3, l.draft ? 'Claude is checking the rows' : 'Let Claude check them first'), el('p', {}, l.draft ? 'You can go on with yours.' : 'Good enough to go on with the plan. Claude also wrote this list, so its own check finds less than yours. It stays marked as not checked by a person.'), !l.draft && el('button', {disabled: busy, on: () => send({list: l.id, act: 'draft'})}, 'Let Claude check them')),
+    laterCard(l.id, 'list', l.levels, rows.length));
+  return [el('section', {class: 'dark glow end', style: 'margin-bottom:18px'}, el('div', {}, eye('For each row'), h(1, l.question), el('p', {class: 'soft'}, `${l.title}. The data is in `, el('code', {}, l.file), ' ', fromTag('llm'), levelTag(l.levels, rows.length)))), el('div', {class: 'work'}, panel, el('ol', {class: 'entries', style: 'grid-row:1/3'}, rows.map(one)))];
 }
 
 /* ---- the recorded calls, read from Phoenix on this computer ---- */

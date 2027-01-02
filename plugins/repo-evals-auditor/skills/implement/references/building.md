@@ -34,10 +34,10 @@ The next part is the person's, and they should find everything in place: no file
 
 - Leave out `guide` if the one of the plan is complete. Without one, write it as under "The guide of a part that is the person's" in [planning.md](planning.md). Keep what the part asks; only explain it.
 - **`list`**: one row for each thing to judge, at most 200. `question` is answered with right or wrong for every row, so ask one thing. Under `show`, put the source first and then what you made from it, in full, so that the person can decide without opening another file. `file` is where the data is in the repository. Never put recorded answers of users into a list.
-- **`look`**: start the app and Phoenix if they are not running, and check that both answer. Put the address of the app in `open`, and in `steps` a question the person can copy. Set `project`, so that the page can show the recorded calls itself. Say in your report which programs still run.
+- **`look`** (only in plans from before 0.13): start the app and Phoenix if they are not running, and check that both answer. Put the address of the app in `open`, and in `steps` a question the person can copy. Set `project`, so that the page can show the recorded calls itself. Say in your report which programs still run.
 - Never do the person's part: no tick, no verdict, and no call in their name that the plan does not allow.
 
-## `correct-list`: the person found wrong rows
+## `correct-list`: the person found wrong rows during the plan
 
 The job has `wrong rows`, each with what the person said. Correct them in `file`, look for the same mistake in the other rows, run the tests that use the file, and commit. Then write the whole list again to `prepared.json`, with the same `id` and the same row ids, and run `<implement> prepared <repo> --substep <step>/<substep> --commit <sha>`. Verdicts stay on rows that did not change, and the person checks the changed ones again. If you think that the person is mistaken, do not argue in the row: ask with `stuck`.
 
@@ -51,18 +51,42 @@ For a problem of the software that the person wants shown: write a test that ask
 
 Bugs, wrong or missing safeguards, outdated documents, slow or costly calls, better prompts: write them down when you see them and go on with the substep. Save `.repo-audit/implement/found.json` as `{"findings": [...]}`, in the format of [standards.md](../../audit/references/standards.md), and run `<implement> found <repo> --substep <step>/<substep>`. The area is `bug`, `guardrail` or `other`; evidence is quoted from the code and checked, as in the audit. `why` says what happens and to whom, `action` what you would do. Write it for somebody who has not seen this conversation, and add only what you verified in the code. Never quote a recorded answer there.
 
-## Datasets
+## Data that an LLM generates
 
-The person does this on the Data tab, and `next` gives you `collect` when they start. Follow [evaluating.md](../../audit/references/evaluating.md) from there. Once the setup is done, Phoenix is often the easiest source: the export script reads `GET /v1/projects/<project>/spans?span_kind=LLM&start_time=...` page by page (`next_cursor`), and takes
+Parts with `llm_data` make the first data of the pipeline. It has to be varied enough to test something, and it must be recognisable as generated wherever it goes. The commands below mark it. `built` refuses the part until the data is recorded with them.
 
-- `input` from the last `llm.input_messages.N.message.content` with the role `user`, not from `input.value`, which holds the whole request;
-- `output` from `llm.output_messages.0.message.content`, or its `contents.N.message_content.text`;
-- `context` from the earlier messages, `version` from `llm.prompt_template.version`, `request_id` from `metadata.request_id` or else the span id, `conversation` from `session.id`;
-- `trace` as `<viewer>/redirects/spans/<context.span_id>`, which opens the call in Phoenix 14.2 or later, and `facts` with the model and the tokens. The person sees both beside the answer.
+### Examples for an AI call
 
-Leave out test calls. One user turn with tool calls makes several spans: keep the last one, which holds the answer. If there are too few recorded answers, say how many there are and let the person choose between waiting and invented questions.
+1. Read the code of the AI call, its prompt and its rules: what users can ask, what the model is given, what it must refuse. Take `good` from `llm_data` as the measure.
+2. Invent about 36 questions. Vary what is asked, how long it is, the tone, the mistakes in it and the language, if users use several. Take ordinary cases, the limits of each rule, missing information, and things the software should refuse. Do not write one sentence with other numbers in it: the script counts questions as copies when most of their words are the same. Use invented names and places only, never somebody from the repository's data.
+3. Get the answers from the software itself, with a small script outside the repository that calls the same function as the app. **Give every action with a side effect a stand-in**: payments, messages, writes to a database. Use no production data and no production keys. Stay within the cost that the plan names. If the calls are recorded, send them to a Phoenix project of their own, such as `<project>-generated`: otherwise somebody later takes them for real use. The eval does the same.
+   If no model can be called here, or the plan allows no paid calls, write the answers yourself and mark them so (`"answer": "llm"`). Say in the summary that the app has not been tried on them.
+4. Write about 10 answers that are bad on purpose, each for another reason that could really happen: a wrong amount, an invented rule, a polite text without an answer, the right word in a wrong sentence. They show if the grader notices. Mark them `"answer": "llm"`.
+5. Judge every answer strictly by `good`, also those of the software. A bad answer of the software stays in as `fail`; add what caused it to the improvement report.
+6. Write `.repo-audit/generated/<feature>.jsonl`, one line each:
 
-The Data tab checks the approved examples after each change: missing texts, personal data, copies between tuning and test, copies inside the test, size, balance and invented questions. The person corrects them there; you never edit their examples. Examples that you labelled in a `draft` job from answers of real users stay out of git until a person has read them for names.
+```json
+{"input": "...", "output": "...", "context": "what the model was given besides the input", "expected": "what a good answer to this question does", "verdict": "pass | fail", "reason": "One sentence.", "answer": "app | llm", "version": "prompt or model version"}
+```
+
+7. `<guide> generate <repo> --feature <id>`. It marks each one as LLM-generated, splits them into tuning and test by lot, deletes your file and prints totals with `to correct`. If something is to be corrected, write better ones and run it again with `--replace`, which drops the generated ones that no person checked. Without `--replace` they are added to what is there.
+
+After that, do not look at the test examples again. The grader is built by another helper, who sees only the tuning ones.
+
+### Rows for people to check
+
+Expected results that an LLM worked out, such as the right price for 20 orders, are data too. Put them in a data file with a comment or field that says `LLM-generated, not checked by a person`, use them in the test, and record them for the Data tab: save `.repo-audit/implement/list.json`, then `<implement> listed <repo> --substep <step>/<substep>`:
+
+```json
+{"id": "refund-amounts", "title": "Refund for each order", "question": "Is this the right refund?", "file": "tests/data/refunds.json",
+ "rows": [{"id": "r1", "title": "Returned after 31 days", "show": {"The rule": "Half within 60 days.", "The refund in the test": "50%"}, "link": "https://... the source, if there is one"}]}
+```
+
+One row for each thing to judge, at most 200. `question` is answered with right or wrong for every row, so ask one thing. Under `show`, put the source first and then what you made from it, in full. Never put recorded answers of users into a list.
+
+### If recorded answers of real users exist already
+
+This run does not collect them. They come in with the collect skill, and get a score of their own. Say in the summary how many there seem to be, if you can tell without reading them. Phoenix is then the easiest source; [evaluating.md](../../audit/references/evaluating.md) says how to read it.
 
 ## Evals
 
@@ -70,7 +94,7 @@ Build the eval as described under "`eval-<feature>`: build the eval" in [evaluat
 
 `<guide> evaluate <repo> --feature <id> --label "Grader check" --recorded-only -- <command>`
 
-It writes the approved examples to `evals/<feature>/` and compares the grader with the person. It also prints who checked the examples last. If that was you, a model that grades like you proves little: say so in the summary. The checks `grader` and `scored` turn green from its result. Commit the examples with the eval. Run it without `--recorded-only` only if the approved step names the cost.
+It writes the examples to `evals/<feature>/`, each line with its `label`, and beside them `DATASET.md`, which says who wrote and who checked them. Then it compares the grader with the labels. It prints who wrote and who checked the examples. In the first run that was an LLM both times, and a grader that agrees with it proves little: say so in the summary, and repeat what the command prints under `the data, say this wherever you give the score`. The checks `grader` and `scored` turn green from its result. Commit the examples with the eval. Run it without `--recorded-only` only if the approved step names the cost.
 
 ## `undo-step`
 

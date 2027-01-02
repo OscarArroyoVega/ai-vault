@@ -6,7 +6,7 @@
     {
       "name": "repo-evals-auditor",
       "source": "./plugins/repo-evals-auditor",
-      "description": "Guided audit of tests, evals, datasets and feedback loops, then a guided plan that builds what is missing, step by step, and a report of what to improve."
+      "description": "Audits tests, evals, datasets and feedback loops, builds what is missing in one approved run with data labelled as LLM-generated, and then helps people check that data and add real user interactions."
     }
   ]
 }

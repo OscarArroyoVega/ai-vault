@@ -6,7 +6,8 @@ The audit, which changes nothing:
                                                   one that is not finished, or none yet
     guide.py open <repo> --new [--no-browser] [--drop-plan]
                                                   begin a new audit there
-    guide.py open <repo> --evaluate [--new]       the smaller page of the evaluate skill, without a plan
+    guide.py open <repo> --data [--new]           open it on the data, for the annotate and collect skills; without an
+                                                  audit or a plan it is a smaller page about the AI calls
     guide.py say <repo> "<text>"                  show what is being worked on now
     guide.py ask <repo> map                       show the map, wait, and print the answer
     guide.py problems <repo>                      show the checked findings on the map and in the index
@@ -26,9 +27,14 @@ Recorded answers of one AI feature, judged by the person and turned into an eval
     guide.py observe <repo>                       show .repo-audit/observe.json: what each AI call records
     guide.py script <repo> "<what it reads>" --feature F --file PATH --says "<last line it prints>" -- <command>
                                                   show the export script, which only the person runs
+    guide.py generate <repo> --feature F [--replace]
+                                                  add the LLM-generated examples in .repo-audit/generated/F.jsonl, marked
+                                                  as such; for an approved step, or if the person asked on the page.
+                                                  --replace first drops the generated ones that no person checked
+    guide.py listed <repo> --list L               show a corrected list again, from .repo-audit/suggested/L.json
     guide.py suggested <repo> --feature F         take Claude's verdicts from .repo-audit/suggested/F.jsonl
     guide.py drafted <repo> (--feature F | --list L)
-                                                  take them as the first version, a beta that a person checks later
+                                                  take them as a first version, which a person checks later
     guide.py evaluate <repo> --feature F --label "<text>" [--recorded-only] [--folder evals/F] -- <command>
                                                   write the approved examples, check the grader, score the app
     guide.py examples <repo> --feature F          count the approved examples and say where the tuning ones are
@@ -72,7 +78,7 @@ HERE = Path(__file__).resolve().parent
 PAGE = HERE.parent / "ui/guide.html"
 FILES = {f"/fonts/{font.name}": (font, "font/woff2") for font in (HERE.parent / "ui/fonts").glob("*.woff2")} | {
     "/plan.js": (HERE.parent / "ui/plan.js", "text/javascript"), "/data.js": (HERE.parent / "ui/data.js", "text/javascript"), "/diagram.js": (HERE.parent / "ui/diagram.js", "text/javascript"), "/plan.css": (HERE.parent / "ui/plan.css", "text/css")}
-PAGE_VERSION = 6  # a page that is still open from an older version of the plugin is replaced
+PAGE_VERSION = 7  # a page that is still open from an older version of the plugin is replaced
 # What the audit found is only read. The person can say that something is not a problem, and take that back.
 FOUND = {"open": {"no": "no"}, "later": {"no": "no"}, "no": {"back": "open"}}
 # Work the person asked for: tracing, an eval, a grader. Where it can be, and what is possible there. The value is the next place.
@@ -162,7 +168,8 @@ class Guide:
 
     def reset(self, drop_plan: bool = False, evaluating: bool = False) -> None:
         """Begin a new audit; what the person rejected last time stays in rejected.json."""
-        asked = read(self.file("state"), {}).get("asked") or {}
+        before = read(self.file("state"), {})
+        asked = before.get("asked") or {}
         self.plan.archive(drop_plan or asked.get("drop", False))
         self.set_aside()
         titles = {f["id"]: f["title"] for f in read(self.file("problems"), {}).get("findings", [])}
@@ -175,7 +182,7 @@ class Guide:
         for name in ("map", "problems", "items", "mapanswer", "observe"):
             self.file(name).unlink(missing_ok=True)
         write(self.file("state"), {"phase": "map", "waiting": False, "ask": 0, "finish": False, "mode": "audit",
-                                   "message": "Reading the repository", "begun": time.time()})
+                                   "message": "Reading the repository", "begun": time.time(), "full": before.get("full", False)})
         if not evaluating:  # an empty plan makes the page the site with the tabs Audit, Plan and Data
             self.plan.start()
 
@@ -227,12 +234,15 @@ class Guide:
         return state.get("role", "developer")
 
     def pending(self) -> list[dict]:
-        """Data that is still a beta: only Claude or a developer checked it, so a specialist still has to."""
+        """Data that a specialist did not check yet, with how much of it an LLM wrote and judged."""
         experts, out = self.plan.experts(), []
         for tab, thing, name in [*(("review", f, f.info["name"]) for f in features(self.repo)), *(("list", s, s.data["title"]) for s in sheets(self.repo))]:
             levels = thing.levels()
-            if (total := sum(levels.values())) > levels["specialist"]:
-                out.append({"tab": tab, "id": thing.id, "name": name, "done": levels["specialist"], "total": total, "claude": levels["claude"], "expert": experts.get(thing.id, "")})
+            # A list from the first run has no verdict at all, and that is just what has to be seen.
+            total = len(thing.data["rows"]) if tab == "list" and not self.plan.holds(thing) else sum(levels.values())
+            if total > levels["specialist"]:
+                out.append({"tab": tab, "id": thing.id, "name": name, "done": levels["specialist"], "total": total, "claude": levels["claude"],
+                            "llm": thing.sources()["llm"] if tab == "review" else total, "expert": experts.get(thing.id, "")})
         return out
 
     def recorded(self) -> dict:
@@ -314,8 +324,11 @@ class Guide:
             write(self.file("problems"), {"findings": data})
             write(self.file("items"), {f["id"]: {"state": "open", "note": ""} for f in data})
             self.update(phase="problems", message="", audited=round(time.time()))
-            if self.plan.data:  # not for the evaluate skill
+            if self.plan.data:  # not on the smaller page
                 self.plan.start()
+                if self.state().get("full"):  # the implement skill asked for everything, from the audit to the first score
+                    self.update(full=False)
+                    self.plan.choose_scope()
             self.report()
 
     def add_found(self, findings: list, where: str) -> None:
@@ -407,8 +420,9 @@ class Guide:
                 raise Bad("this feature has been started")
             if not str(body.get("good") or "").strip():
                 raise Bad("write what a good answer is first")
-            return feature.update(name=call["name"], file=call["file"], line=call["line"], quote=call["quote"], good=str(body["good"]).strip()[:4000],
-                                  made=body.get("made") is True, state="collecting", since=time.time(), note=note)
+            made = body.get("made") is True  # no users yet, so Claude generates everything
+            return feature.update(name=call["name"], file=call["file"], line=call["line"], quote=call["quote"], good=str(body["good"]).strip()[:4000], made=made,
+                                  since=time.time(), note=note, **({"state": "ready", "generate": time.time()} if made else {"state": "collecting", "from": self.origin(body)}))
         info, by = feature.info, self.role(self.state())
         state = info["state"]
         if act == "good" and note:
@@ -416,9 +430,15 @@ class Guide:
         elif act in ("revise", "reply") and note and state in ("script", "stuck"):
             feature.update(state="collecting", since=time.time(), note=note)
         elif act == "ran" and state == "script":
-            feature.update(state="ready", taken=feature.take(self.audit / f"export/{key}.jsonl"), problem="")
-        elif act == "more" and state == "ready":
+            feature.update(state="ready", taken=feature.take(self.audit / f"export/{key}.jsonl") | {"at": time.time()}, problem="")
+        elif act == "more" and state == "ready" and info.get("script"):
             feature.update(state="script")
+        elif act == "collect" and state == "ready":  # real answers, or a dataset the project had, join what is there
+            feature.update(state="collecting", since=time.time(), note=note, made=False, **{"from": self.origin(body)})
+        elif act == "generate" and state == "ready":
+            feature.update(generate=time.time(), since=time.time(), note=note, problem="")
+        elif act == "add" and state == "ready":
+            feature.write_own(body.get("example") or {}, by)
         elif act == "judge" and state == "ready":
             feature.judge(body.get("case"), body.get("verdict"), note, by)
         elif act == "reopen" and state == "ready":
@@ -467,6 +487,10 @@ class Guide:
         else:
             raise Bad("this is not possible now, or it needs a note")
 
+    @staticmethod
+    def origin(body: dict) -> str:
+        return "existing" if body.get("from") == "existing" else "production"
+
     # ---- Claude's side of a problem ----------------------------------------------
 
     def job(self, ahead: bool = True) -> dict | None:
@@ -483,7 +507,9 @@ class Guide:
             info = feature.info
             base = {"feature": feature.id, "good": info["good"], "file": info["file"], "line": info["line"]}
             if info["state"] == "collecting":
-                waiting.append((info["since"], feature.id, base | {"do": "collect", "made": info["made"], "note": info["note"]}))
+                waiting.append((info["since"], feature.id, base | {"do": "collect", "from": info.get("from", "production"), "note": info["note"]}))
+            if info.get("generate"):
+                waiting.append((info["generate"], feature.id, base | {"do": "generate", "note": info["note"], "there are": feature.size()}))
             if info.get("suggest"):
                 waiting.append((info["suggest"], feature.id, base | {"do": "suggest"}))
             if info.get("draft"):
@@ -491,7 +517,10 @@ class Guide:
             if info.get("evaluate"):
                 waiting.append((info["evaluate"], feature.id, base | {"do": "evaluate", "command": info["command"]}))
         for sheet in sheets(self.repo):
-            if (data := sheet.data).get("draft"):
+            if (data := sheet.data)["state"] == "correcting" and not self.plan.holds(sheet):
+                waiting.append((data["since"], sheet.id, {"do": "correct-rows", "list": sheet.id, "question": data["question"], "file": data["file"], "wrong rows": sheet.wrong(),
+                                                          "all rows": [{k: r[k] for k in ("id", "title", "show", "link") if k in r} for r in data["rows"]]}))
+            if data.get("draft"):
                 waiting.append((data["draft"], sheet.id, {"do": "draft", "list": sheet.id, "question": data["question"], "file": data["file"], "rows": [r for r in data["rows"] if not data["marks"].get(r["id"])]}))
         if waiting:
             _, key, item = min(waiting, key=lambda w: w[:2])
@@ -707,7 +736,7 @@ def open_page(guide: Guide, new: bool, browser: bool, drop_plan: bool = False, e
         with guide.locked():
             if (guide.plan.data or {}).get("phase") in ("before", "audit"):  # still empty; the next audit or plan brings it back
                 guide.plan.path.unlink()
-            guide.update(mode="evaluate")
+            guide.update(mode="data")
     address = guide.address()
     if not address:
         guide.file("server").unlink(missing_ok=True)
@@ -744,16 +773,31 @@ def open_site(guide: Guide, browser: bool) -> bool:
         guide.show_observe()
     with guide.locked():
         guide.plan.start()
+        guide.update(mode="audit")
     open_page(guide, False, browser)
     if not guide.file("observe").is_file():
         print("Nobody checked yet what each AI call records. Do that first: step 1.5 of the audit skill.")
     return True
 
 
+def tell_data(guide: Guide) -> None:
+    """What the annotate and collect skills find here: totals and labels, never texts."""
+    for feature in features(guide.repo):
+        wait = len(feature.open(feature.cases()))
+        print(f"{feature.info['name']} ({feature.id}): {feature.headline()}" + (f" {wait} recorded answers wait to be judged." if wait else ""))
+    for sheet in sheets(guide.repo):
+        marks = sheet.data["marks"]
+        print(f"List {sheet.data['title']!r}: {len(sheet.data['rows'])} rows, {len(marks)} with a verdict.")
+    if not features(guide.repo) and not sheets(guide.repo):
+        print("There is no data here yet" + (", and nobody mapped the AI calls." if not guide.file("observe").is_file() else ". The AI calls are on the page."))
+    if (guide.plan.data or {}).get("phase") in ("asking", "planning", "work"):
+        print("A plan of the implement skill is under way here. Its jobs come first.")
+
+
 def open_audit(guide: Guide, browser: bool) -> int:
     """The audit skill opens the site before anything else, and hears what is on it. Nothing is begun or replaced here."""
     state, date = read(guide.file("state"), {}), lambda at: time.strftime("%Y-%m-%d at %H:%M", time.localtime(at))
-    one_feature = state.get("mode") == "evaluate"
+    one_feature = state.get("mode", "audit") != "audit" and not guide.plan.data
     if state.get("phase") == "map":
         if not one_feature:
             with guide.locked():
@@ -854,6 +898,40 @@ def take_suggestions(guide: Guide, key: str) -> None:
     path.unlink()
 
 
+def generate(guide: Guide, key: str, replace: bool) -> None:
+    """Examples that an LLM wrote and judged. The person asked for them on the page, or approved a step that makes them."""
+    feature, path = Feature(guide.repo, key), guide.audit / f"generated/{key}.jsonl"
+    with guide.locked():
+        known, part = feature.file("feature.json").is_file(), guide.plan.generating(key)
+        if not part and not (known and feature.info.get("generate")):
+            raise Bad("nobody asked for generated examples here: neither a step that is under way, with 'llm_data', nor the person on the page")
+        if not (rows := lines(path)):
+            raise Bad(f"write the examples to {path.relative_to(guide.repo).as_posix()} first")
+        if not known:
+            call = guide.call(key)
+            feature.update(name=call["name"], file=call["file"], line=call["line"], quote=call["quote"], good=part["llm_data"]["good"], made=True, state="ready", since=time.time(), note="")
+        size = feature.generate(rows, replace)
+        feature.update(generate=None, problem="")
+    path.unlink()  # whoever builds the grader must not find the test examples here
+    print(json.dumps({"recorded as LLM-generated": size}, indent=1))
+
+
+def show_list(guide: Guide, key: str) -> None:
+    """A list that people marked as wrong in places, corrected after the plan."""
+    sheet, path = Sheet(guide.repo, key), guide.audit / f"suggested/{key}.json"
+    if sheet.data["state"] != "correcting" or guide.plan.holds(sheet):
+        raise Bad("nobody asked to correct this list" if sheet.data["state"] != "correcting" else "a step of the plan corrects this list; close it with 'implement.py prepared'")
+    if not (got := read(path)):
+        raise Bad(f"write the whole list to {path.relative_to(guide.repo).as_posix()} first")
+    if got.get("id") != key:
+        raise Bad(f"a corrected list keeps its id, {key!r}")
+    if errors := sheet.faults(got):
+        raise Bad("this list cannot be shown yet:\n" + "\n".join(errors))
+    with guide.locked():
+        sheet.show(got, sheet.data["part"])
+    path.unlink()
+
+
 def take_draft(guide: Guide, feature: str, sheet: str) -> None:
     """Claude's verdicts as the first version of a dataset or a list, if the person asked for one."""
     thing = Sheet(guide.repo, sheet) if sheet else Feature(guide.repo, feature)
@@ -866,7 +944,7 @@ def take_draft(guide: Guide, feature: str, sheet: str) -> None:
         done = thing.draft(rows)
         thing.update(draft=None)
     path.unlink()
-    print(f"{done} verdicts are recorded as a beta, made by Claude.")
+    print(f"{done} verdicts are recorded, marked as judged by an LLM.")
 
 
 def evaluate(guide: Guide, args) -> None:
@@ -883,7 +961,7 @@ def evaluate(guide: Guide, args) -> None:
     feature.update(evaluate=None, command=command, problem="")
     tuning = {e["id"] for e in feature.examples() if e["split"] == "tuning"}
     # Totals only for the test examples; the tuning ones may be read and worked on.
-    print(json.dumps({"the test examples were checked last by": run["checked"], "grader agrees with them": {"on test examples": run["grader"], "on tuning examples": run["tuning"]},
+    print(json.dumps({"the data, say this wherever you give the score": run["data"], "who wrote the test examples": run["sources"], "who checked them last": run["checked"], "grader agrees with them": {"on test examples": run["grader"], "on tuning examples": run["tuning"]},
                       "tuning examples where it disagrees": [i for i in run["disagree"] if i in tuning],
                       "test examples that are near-copies of another": run["alike"], "scores": run.get("scores")}, indent=1))
 
@@ -920,12 +998,13 @@ def main() -> int:
     utf8()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=["open", "say", "ask", "problems", "next", "plan", "run", "change",
-                                           "undone", "stuck", "done", "examples", "observe", "script", "suggested", "drafted", "evaluate", "answer", "close", "serve"])
+                                           "undone", "stuck", "done", "examples", "observe", "script", "generate", "listed", "suggested", "drafted", "evaluate", "answer", "close", "serve"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("--new", action="store_true")
-    parser.add_argument("--evaluate", action="store_true")
+    parser.add_argument("--data", "--evaluate", action="store_true", dest="data")
     parser.add_argument("--drop-plan", action="store_true")
+    parser.add_argument("--replace", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--finding")
     parser.add_argument("--commit")
@@ -947,10 +1026,13 @@ def main() -> int:
     try:
         if not guide.repo.is_dir():
             raise Bad(f"{guide.repo} is not a folder")
-        if args.action == "open" and not args.new and not args.evaluate:
+        if args.action == "open" and not args.new and not args.data:
             return open_audit(guide, not args.no_browser)
         if args.action == "open":
-            return open_page(guide, args.new, not args.no_browser, args.drop_plan, args.evaluate)
+            done = open_page(guide, args.new, not args.no_browser, args.drop_plan, args.data)
+            if args.data and not args.new:
+                tell_data(guide)
+            return done
         if args.action == "serve":
             serve(guide)
         elif args.action == "ask":
@@ -971,6 +1053,10 @@ def main() -> int:
             guide.show_observe()
         elif args.action == "script":
             show_script(guide, args)
+        elif args.action == "generate":
+            generate(guide, args.feature, args.replace)
+        elif args.action == "listed":
+            show_list(guide, args.list)
         elif args.action == "suggested":
             take_suggestions(guide, args.feature)
         elif args.action == "drafted":
@@ -993,7 +1079,7 @@ def main() -> int:
             if args.feature:
                 feature = Feature(guide.repo, args.feature)
                 asked = feature.info["state"] == "collecting"
-                feature.update(problem=args.text, suggest=None, draft=None, evaluate=None, **({"state": "stuck"} if asked else {}))
+                feature.update(problem=args.text, suggest=None, draft=None, evaluate=None, generate=None, **({"state": "stuck"} if asked else {}))
                 return 0
             before = guide.items().get(args.finding, {}).get("state")
             guide.move(args.finding, tuple(JOBS), state="stuck", question=args.text, **{"from": before})

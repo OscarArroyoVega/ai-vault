@@ -512,16 +512,15 @@ function observeView() {
 }
 function callBox(c, lacks) {
   const key = 'call' + c.id, d = drafted(key), f = feature(c.id), work = problem('record-' + c.id);
-  const start = main('Collect and judge its answers', () => send({feature: c.id, act: 'start', good: d.good, made: !!d.made}).then(() => error || go({tab: 'review', id: c.id})));
-  const set = () => { start.disabled = busy || !(d.good || '').trim(); };
-  const users = el('input', {type: 'checkbox', id: 'made'}); users.checked = !!d.made; users.addEventListener('change', () => { d.made = users.checked; save(); });
+  const begin = made => send({feature: c.id, act: 'start', good: d.good, made}).then(() => error || go({tab: 'review', id: c.id})), start = main('Collect and judge its answers', () => begin(false)), invent = el('button', {on: () => begin(true)}, 'No users yet: let an LLM generate them');
+  const set = () => { start.disabled = invent.disabled = busy || !(d.good || '').trim(); };
   const out = el('section', {class: 'work'}, el('div', {class: 'rest'}, el('div', {class: 'card'}, eye('What is recorded'), h(2, c.name), el('p', {}, el('code', {}, `${c.file}:${c.line}`)),
       Object.entries(FIELDS).map(([k, name]) => { const x = c.fields[k]; return el('details', {}, el('summary', {}, el('span', {class: 'has ' + x.state, 'aria-hidden': 'true'}, HAS[x.state][0]), `${name}: ${HAS[x.state][1]}`),
         x.note && el('p', {}, x.note), x.file ? [el('p', {}, el('code', {}, `${x.file}:${x.line}`)), el('pre', {}, x.quote)] : el('p', {}, 'Nothing in the code keeps it.')); }))),
     !building() && !evaluating() ? el('aside', {class: 'card side'}, eye('Recording'), h(3, lacks.length ? `${lacks.length} of 8 not fully recorded` : 'Everything is recorded'), el('p', {}, 'The audit only shows this. To record what is missing, and to build a dataset and an eval for this call, run ', el('code', {}, '/repo-evals-auditor:implement'), ' in Claude Code.')) : building() ? el('aside', {class: 'card side'}, eye('In the plan'), h(3, data.plan.calls.includes(c.id) ? 'This call is part of your plan' : 'This call is not in your plan'), el('p', {}, 'The plan adds what is missing here, and builds its dataset and its eval.'), el('div', {class: 'do'}, main('Go to the plan', () => go({tab: 'plan'})))) : el('aside', {class: 'side stack', style: 'grid-row:1/3'},
       el('div', {class: 'card'}, eye('Review'), f ? [h(3, 'Its answers are under review'), main('Go to the review', () => go({tab: 'review', id: c.id}))]
         : [h(3, 'Read its answers and build an eval'), goodField(key, set),
-          el('label', {class: 'check', style: 'margin-top:12px'}, users, 'It has no users yet, so invent the questions'), el('div', {class: 'do'}, start)], fails()),
+          el('div', {class: 'do'}, start, invent)], fails()),
       lacks.length > 0 && el('div', {class: 'card'}, eye('Recording'), h(3, `${lacks.length} of 8 not fully recorded`), el('p', {}, 'Claude plans how to add them with the tracing you already use, or with OpenTelemetry. Nothing changes before you approve the plan.'),
         el('div', {class: 'do'}, work && item(work).state !== 'solved' ? main(`Open problem ${work.number}`, () => go({id: work.id})) : el('button', {on: () => send({observe: c.id}).then(() => error || go({id: 'record-' + c.id}))}, 'Record what is missing')))));
   set();
@@ -530,8 +529,7 @@ function callBox(c, lacks) {
 
 /* ---- review: one recorded answer at a time ---- */
 const percent = n => Math.round(n * 100) + '%';
-const WHY = {production: 'From production', made: 'Invented question'};
-const PLACE = {normal: 'random sample', failure: 'known failure'};
+const PLACE = {normal: 'random sample', failure: 'known failure', added: 'added by people', llm: 'LLM-generated'};
 function pickFeature(tab, title, rest) {
   const all = data.features || [];
   if (!all.length) return [el('section', {class: 'dark glow'}, eye(title), h(1, 'First pick ', dim('an AI feature')), el('p', {}, rest), data.observe ? main('Open Observe', () => go({tab: 'observe'})) : '')];
@@ -551,7 +549,8 @@ addEventListener('keydown', e => {
 function evalsView() {
   const got = pickFeature('evals', 'Evals', 'An eval runs the feature on examples you approved and shows how many answers are good.');
   if (Array.isArray(got)) return got;
-  const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20, n = f.examples.test + f.examples.tuning, yours = !run?.checked?.claude;
+  const {f, chips} = got, run = f.runs[0], work = ['eval-', 'grader-'].map(p => problem(p + f.id)).find(p => p && item(p).state !== 'solved'), few = f.examples.test < 20, yours = !run?.checked?.claude;
+  const kinds = [['normal', 'Real users', 'A random sample of what people ask. This one says how good your software is.'], ['failure', 'Real users, known failures', 'Answers that had gone wrong. A low score here is not your overall quality.'], ['added', 'Added by people', 'Cases that somebody chose. They say nothing about how often they happen.'], ['llm', 'LLM-generated', 'An LLM invented these questions. This shows that the pipeline works, not how good the answers are.']];
   const act = (act, more = {}) => send({feature: f.id, act, ...more});
   const grade = run && Object.values(run.grader).reduce((a, x) => [a[0] + x.agree, a[1] + x.total], [0, 0]);
   const button = work ? main(`Open problem ${work.number}`, () => go({id: work.id})) : building() && !f.command ? main('The plan builds this eval', () => go({tab: 'plan'})) : main(f.evaluate ? 'The eval is running' : f.command ? 'Run the eval' : 'Build the eval', () => act('evaluate'), {disabled: busy || !!f.evaluate || !f.examples.test});
@@ -559,30 +558,32 @@ function evalsView() {
     el('div', {class: 'range', role: 'img', 'aria-label': `Likely between ${percent(s.low)} and ${percent(s.high)}`}, el('span', {style: `left:${s.low * 100}%;width:${(s.high - s.low) * 100}%`}), el('b', {style: `left:${s.passed / s.total * 100}%`})), el('p', {}, `Likely ${percent(s.low)} to ${percent(s.high)}. `, s.total < 20 && 'Too few examples to trust. ', text)); };
   return [chips, el('section', {class: 'dark glow end'}, el('div', {}, eye('Evals'), h(1, f.name), el('p', {}, f.examples.test ? `${f.examples.test} test examples${few ? '. Aim for at least 20 before trusting a score' : ''}.` : 'No test examples yet. Label some answers first.'),
       f.command && !work && el('p', {class: 'soft'}, `A run calls your model once or more for each of the ${f.examples.test} test examples, which can cost money.`)), button, error && el('p', {role: 'alert'}, error)),
-    f.examples.test > 0 && f.levels.specialist < n && el('section', {class: 'card later', style: 'margin:-28px 0 28px'}, el('span', {class: 'betatag'}, 'Beta'), h(3, 'This score tests the pipeline, not yet the quality'), el('p', {}, f.levels.claude ? `Claude labelled ${f.levels.claude} of the ${n} examples. If a model also grades the answers, the two can agree and both be wrong. ` : 'A developer labelled these examples. ', `The review with ${expertOf(f.id, 'review')} is still open: ${f.levels.specialist} of ${n} checked.`), el('button', {on: () => toData(f.id, 'examples')}, 'See the examples')),
+    !building() && originStrip(f),
     f.problem && el('section', {class: 'card'}, h(3, 'Claude could not go on'), el('p', {}, f.problem)),
-    run && run.scores && el('section', {}, eye('Latest run'), h(2, run.label), el('p', {class: 'soft'}, `${new Date(run.at * 1000).toLocaleString()}, code version `, el('code', {}, run.commit)), el('div', {class: 'pair'}, bar('normal', 'Normal use', 'A random sample of what people ask.'), bar('failure', 'Known failures', 'Answers that had gone wrong. A low score here is not your overall quality.'))),
-    run && el('section', {class: 'card'}, eye('Can the score be trusted?'), h(3, `The grader agrees with ${yours ? 'you' : 'the beta labels'} on ${grade[0]} of ${grade[1]} test examples`),
+    run && run.scores && el('section', {}, eye('Latest run'), h(2, run.label), el('p', {class: 'soft'}, `${new Date(run.at * 1000).toLocaleString()}, code version `, el('code', {}, run.commit)), run.data && el('p', {class: 'soft'}, 'The data at that time: ' + run.data), el('div', {class: 'pair'}, kinds.map(k => bar(...k)))),
+    run && el('section', {class: 'card'}, eye('Can the score be trusted?'), h(3, `The grader agrees with ${yours ? 'you' : run.checked.claude === sum(run.checked) ? 'the labels of the LLM' : 'the labels, some of them by an LLM,'} on ${grade[0]} of ${grade[1]} test examples`),
       el('p', {}, ['pass', 'fail'].filter(k => run.grader[k]).map(k => `${k === 'pass' ? 'Good' : 'Bad'} answers: ${run.grader[k].agree} of ${run.grader[k].total}. `), !run.grader.fail && 'No bad answer is among them, so it is not known whether the grader notices one.'),
       run.alike > 0 && run.alike >= f.examples.test / 2 && el('p', {class: 'err'}, `${run.alike} of the test examples are nearly copies of another, so this shows less than it seems.`),
       run.disagree.length > 0 && [el('details', {}, el('summary', {}, 'Where it disagrees'), run.disagree.map(x => el('p', {class: 'case'}, x.input))), !work && el('div', {class: 'do'}, el('button', {on: () => act('grader').then(() => error || go({id: 'grader-' + f.id}))}, 'Have the grader corrected'))]),
     run && run.scores && el('section', {}, eye('Misses'), h(2, run.results.length ? `${run.results.length} answers failed` : 'Every answer passed'), run.results.length > 0 && el('div', {class: 'acc'}, run.results.map(x => { const p = problem('miss-' + x.id); return el('details', {}, el('summary', {}, el('span', {class: 'tag ' + (x.pool === 'failure' ? 'high' : 'medium')}, PLACE[x.pool]), x.input.slice(0, 110)),
         el('p', {}, el('b', {}, 'Expected: '), x.expected), el('p', {class: 'case'}, el('b', {}, 'Got: '), x.output), x.reason && el('p', {}, el('b', {}, 'Why it failed: '), x.reason),
         el('div', {class: 'do', style: 'margin-bottom:14px'}, p ? el('button', {on: () => go({id: p.id})}, `Open problem ${p.number}`) : [el('button', {on: () => act('miss', {case: x.id}).then(() => error || go({id: 'miss-' + x.id}))}, 'Add to the improvement report'), el('p', {class: 'soft', style: 'margin:0;flex:1 1 200px'}, 'It moves from the test to the tuning examples: whoever fixes it reads it, so it cannot measure that fix.')])); }))),
-    f.history.length > 1 && el('section', {}, eye('History'), h(2, 'Earlier runs'), el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Run', 'Normal use', 'Known failures'].map(x => el('th', {scope: 'col'}, x)))), el('tbody', {}, f.history.map((r, i) => el('tr', {}, el('td', {}, i + 1), el('td', {'data-l': 'Run'}, r.label), ['normal', 'failure'].map((k, j) => el('td', {'data-l': ['Normal use', 'Known failures'][j]}, r.scores?.[k] ? `${r.scores[k].passed} of ${r.scores[k].total}` : 'not scored')))).reverse()))),
-      el('p', {class: 'soft', style: 'margin-top:10px'}, 'When the ranges of two runs overlap widely, the difference may be chance.'))];
+    f.history.length > 1 && el('section', {}, eye('History'), h(2, 'Earlier runs'), el('div', {class: 'index'}, el('table', {}, el('thead', {}, el('tr', {}, ['No.', 'Run', ...kinds.filter(([k]) => f.history.some(r => r.scores?.[k])).map(k => k[1])].map(x => el('th', {scope: 'col'}, x)))), el('tbody', {}, f.history.map((r, i) => el('tr', {}, el('td', {}, i + 1), el('td', {'data-l': 'Run'}, r.label), kinds.filter(([k]) => f.history.some(r => r.scores?.[k])).map(([k, name]) => el('td', {'data-l': name}, r.scores?.[k] ? `${r.scores[k].passed} of ${r.scores[k].total}` : '–')))).reverse()))),
+      el('p', {class: 'soft', style: 'margin-top:10px'}, 'When the ranges of two runs overlap widely, the difference may be chance. Runs on different data cannot be compared.'))];
 }
 
 /* ---- the frame ---- */
-const TABS = {report: ['Report', () => [plainBar(), ...reportView()]], observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Review', () => [feature(where.id) && rolePick(where.id, 'review'), reviewView()]], examples: ['All data', examplesView], validate: ['To fix', validateView], evals: ['Evals', evalsView]};
-// Answers are judged and scored here only for the evaluate skill, or if that was begun before.
+const TABS = {report: ['Report', () => [plainBar(), ...reportView()]], observe: ['Observe', observeView], improve: ['Improve', improveView], review: ['Check and label', () => { const f = feature(where.id) || (data.features || [])[0]; return [f && originStrip(f), f && rolePick(f.id, 'review'), reviewView()]; }], examples: ['All data', examplesView], add: ['Add examples', addView], validate: ['To fix', validateView], evals: ['Evals', evalsView]};
+// Answers are judged and scored here only for the annotate and collect skills, or if that was begun before.
 const evaluating = () => data.state.mode !== 'audit' || (data.features || []).length > 0;
+// Nobody looked for problems when only the data was wanted, so the page does not say that there are none.
+const dataOnly = () => !building() && data.state.mode === 'data' && data.state.phase !== 'map' && !data.state.asked && !problems().length;
 const plainBar = () => canAsk() && el('div', {class: 'auditbar'}, auditLine());
 function tabs() {
   if (building()) return planTabs();
   const show = !data.state.asked && data.state.phase !== 'map', left = (data.features || []).filter(f => f.state === 'script' || f.state === 'stuck').length;
   $('tabs').hidden = !show;
-  if (show) $('tabs').replaceChildren(...[['', 'Problems'], ...Object.entries(TABS).filter(([k]) => k === 'report' ? data.report : ['examples', 'validate'].includes(k) ? evaluating() && (data.features || []).some(f => f.approved.length || f.aside.length) : evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
+  if (show) $('tabs').replaceChildren(...[...dataOnly() ? [] : [['', 'Problems']], ...Object.entries(TABS).filter(([k]) => k === 'report' ? data.report && !dataOnly() : k === 'add' ? evaluating() && (data.features || []).some(f => f.state === 'ready') : ['examples', 'validate'].includes(k) ? evaluating() && (data.features || []).some(f => f.approved.length || f.aside.length) : evaluating() || k === 'observe' || k === 'improve').map(([k, [name]]) => [k, name])].map(([k, name]) =>
     el('button', {'aria-current': (where.tab || '') === k && 'page', on: () => go(k ? {tab: k} : {})}, name, k === 'review' && left > 0 && el('i', {'aria-label': 'needs you'}, '●'))));
 }
 function go(to, back) {
@@ -607,7 +608,7 @@ const TABICON = {you: '<circle cx="8" cy="8" r="7" fill="%23c4410e"/>', busy: '<
 let turnKey = '', held = ''; // the button that was pressed keeps the focus
 // Who has the next move, in the band under the title: how it looks, what it says, where it leads, and since when.
 function whoseTurn() {
-  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0], work = (data.features || []).find(f => f.state === 'collecting' || f.suggest || f.draft || f.evaluate);
+  const {state} = data, turn = problems().filter(f => STATE[item(f).state][1] === 'you'), first = queue()[0], work = (data.features || []).find(f => f.state === 'collecting' || f.suggest || f.draft || f.evaluate || f.generate);
   if (state.asked) return quiet > 12 && !state.asked.taken ? ['lost', 'It is not listening. Write "continue the audit" in Claude Code, and the audit starts.'] : ['busy', 'starting the audit', null, state.asked.since];
   if (state.phase === 'none') return ['you', 'start the audit', {tab: 'audit'}];
   if (state.phase === 'map') return state.waiting ? ['you', 'check the map of your software', building() && {tab: 'audit'}] : ['busy', state.message || 'reading your code', null, state.begun];
@@ -616,7 +617,7 @@ function whoseTurn() {
   const script = (data.features || []).find(f => ['script', 'stuck'].includes(f.state));
   if (script) return ['you', `get the answers of ${script.name}`, {tab: 'review', id: script.id}];
   if (first) return ['busy', `problem ${first.number}: ${state.message || STATE[item(first).state][0].replace('Claude is ', '').toLowerCase()}`, null, item(first).since];
-  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.draft ? 'labelling a first version' : work.suggest ? 'judging the answers' : 'running the eval'];
+  if (work) return ['busy', work.state === 'collecting' ? 'writing the export script' : work.generate ? 'generating examples, marked as LLM-generated' : work.draft ? 'labelling a first version' : work.suggest ? 'judging the answers' : 'running the eval'];
   if (state.finish) return ['busy', 'writing the summary'];
   if (quiet > 12 && state.phase !== 'done') return ['lost', 'It is not waiting for your choices. Write "continue the audit" in Claude Code.'];
   if (where.tab === 'review' && (feature(where.id) || data.features[0])?.now) return ['', 'Judge one answer at a time'];
@@ -643,6 +644,7 @@ function status() {
 function draw() {
   if (!data) return;
   $('repo').textContent = data.repo;
+  if (!where.tab && !where.id && dataOnly()) where = {tab: (data.features || []).length ? 'review' : 'observe'};
   const f = where.id && problem(where.id), on = document.activeElement, typing = on?.matches('textarea,input[type=search]') && [on.id, document.activeElement.selectionStart, document.activeElement.selectionEnd];
   if (on?.id && on.matches('main button')) held = on.id; else if (on && on !== document.body) held = '';
   const body = building() ? planBody() : noAudit() || (where.tab === 'again' ? againView() : TABS[where.tab] ? TABS[where.tab][1]() : f ? problemView(f) : [plainBar(), ...homeView()]);
@@ -669,7 +671,9 @@ async function poll() {
     // Claude is away between two commands all the time; only a longer silence is worth a word.
     quiet = got.data.listening || got.data.state.phase === 'map' ? 0 : quiet + 1;
     if (got.version === version) { status(); return; }
+    const first = !data;
     version = got.version; data = got.data;
+    if (first && data.state.mode === 'data' && building() && !where.tab) where = {tab: 'data'}; // opened by the annotate or collect skill
     draw();
   } catch (e) {
     if (e === 403) lost = 4; else lost++;

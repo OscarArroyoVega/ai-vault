@@ -1,6 +1,6 @@
 {
   "name": "repo-evals-auditor",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "author": { "name": "Oscar" },
-  "description": "Maps a repository and shows on a local page where tests, evals, datasets, tracing and feedback loops are missing. A guided plan then sets up tracing with OpenTelemetry and Phoenix, builds datasets you annotate, and turns them into evals. Bugs and other things found on the way go to an improvement report, and your software is not fixed for you."
+  "description": "Maps a repository and shows on a local page where tests, evals, datasets, tracing and feedback loops are missing. One approved run then sets up tracing with OpenTelemetry and Phoenix, tests, datasets and evals, with a first version of the data that an LLM generates and that is labelled so everywhere. People then check and correct it, and add real user interactions. Bugs go to an improvement report, and your software is not fixed for you."
 }

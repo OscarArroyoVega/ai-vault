@@ -1,4 +1,4 @@
-"""The person's part of the data: its guide, the lists they check, Claude's first version, and the later review by a specialist."""
+"""The data: what an LLM generates in the first run and how it is marked, and how people then check it, correct it and add to it."""
 import copy
 import json
 
@@ -11,7 +11,7 @@ from test_plan import a_plan, implement, planning, refuse, sub, work  # noqa: F4
 
 import phoenix  # noqa: E402  (the scripts are on the path through the imports above)
 from asks import unclear  # noqa: E402
-from cases import Bad  # noqa: E402
+from cases import MARK, Bad, Feature, lines  # noqa: E402
 from sheets import Sheet  # noqa: E402
 
 EXAMPLES = [{"text": "a", "answer": "Right", "because": "x"}, {"text": "b", "answer": "Wrong", "because": "y"}]
@@ -32,11 +32,12 @@ def rows(**changes):
 
 @pytest.fixture
 def listing(planning):  # noqa: F811
-    """A plan that is at the part where the person checks a list."""
+    """A plan of an older version, under way, at the part where the person checks a list."""
     plan = a_plan()
-    plan["steps"][0]["substeps"][1] = sub("look", "you", guide=LIST, checks=[{"id": "c", "label": "All rows are right", "by": "data", "needs": "rows"}])
     planning.show(plan)
     planning.say("approve")
+    plan["steps"][0]["substeps"][1] = sub("look", "you", guide=LIST, checks=[{"id": "c", "label": "All rows are right", "by": "data", "needs": "rows"}])
+    planning.plan.save({k: v for k, v in planning.plan.data.items() if k != "first"} | {"plan": plan})
     planning.say("start", step="setup")
     planning.run("setup/tool/c")
     planning.plan.built("setup/tool", "s", None)
@@ -116,8 +117,8 @@ def test_a_list_is_a_beta_until_a_specialist_checked_it(listing):
         sheet.draft([{"case": "gone", "verdict": "pass", "reason": "x"}])
     assert sheet.draft([{"case": r["id"], "verdict": "pass", "reason": "x"} for r in ROWS]) == 2
     assert sheet.mark_of(sheet.data, "r0")["verdict"] == "fail"  # Claude never replaces what a person said
-    assert listing.guide.pending() == [{"tab": "list", "id": "words", "name": "Key words", "done": 0, "total": 3, "claude": 2, "expert": "a lawyer"}]
-    assert "Key words: 0 of 3 checked by a lawyer, 2 judged only by Claude" in listing.plan.index(listing.plan.data)
+    assert listing.guide.pending() == [{"tab": "list", "id": "words", "name": "Key words", "done": 0, "total": 3, "claude": 2, "llm": 3, "expert": "a lawyer"}]
+    assert "Key words: 3 of 3 LLM-generated, 2 judged only by an LLM, 0 checked by a lawyer" in listing.plan.index(listing.plan.data)
     listing.guide.record({"role": "specialist"}, "")
     for row in ROWS:
         mark(listing, row["id"], "pass")
@@ -286,7 +287,7 @@ def test_first_versions_go_through_the_page_and_the_command(feature, problems): 
     assert page.answer(role="specialist")[0] == 200
     data = page.data()
     assert data["role"] == "specialist" and data["features"][0]["now"]["step"] == "review"
-    assert data["pending"][0] | {"expert": ""} == {"tab": "review", "id": "pay-chat", "name": "Pay chat", "done": 0, "total": 6, "claude": 6, "expert": ""}
+    assert data["pending"][0] | {"expert": ""} == {"tab": "review", "id": "pay-chat", "name": "Pay chat", "done": 0, "total": 6, "claude": 6, "llm": 0, "expert": ""}
     assert page.answer(role="boss")[0] == 400
 
 

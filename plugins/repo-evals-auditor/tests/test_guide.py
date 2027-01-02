@@ -105,7 +105,7 @@ def plan(repo, finding, files=("pay.py",)):
 
 
 def ask_for_tracing(repo, page, *calls):
-    """In the evaluate skill, the person can ask for work: here, to record what is missing for some AI calls."""
+    """In the annotate skill, the person can ask for work: here, to record what is missing for some AI calls."""
     assert guide("open", repo, "--evaluate", "--no-browser").returncode == 0
     fields = {f: {"state": "missing"} for f in ("input", "output", "model", "version", "cost", "time", "error", "request_id")}
     (repo / ".repo-audit/observe.json").write_text(json.dumps({"summary": "s", "calls": [

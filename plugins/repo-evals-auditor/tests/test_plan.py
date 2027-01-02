@@ -699,7 +699,11 @@ def test_the_first_audit_is_started_on_the_page(empty):
 
     make_audit(empty)
     seen = empty.guide.bundle()
-    assert empty.plan.data["phase"] == "audit" and empty.job() == "questions" and not seen["state"].get("asked")
+    # The implement skill opened the site, so the run goes on by itself, with the usual scope. The person can still change it.
+    assert empty.plan.data["phase"] == "asking" and empty.job() == "questions" and not seen["state"].get("asked") and not seen["state"]["full"]
+    assert empty.plan.data["scope"] == ["two"] and seen["plan"]["whole"]  # what has a low priority waits
+    empty.say("scope")
+    assert empty.plan.data["phase"] == "audit"
     assert seen["report"].startswith("# Repository audit") and abs(seen["audited"] - time.time()) < 60
 
 
@@ -786,9 +790,9 @@ def test_the_audit_command_hands_out_a_step_in_a_few_words_too(started):
 
 
 def test_the_review_of_one_feature_has_no_plan(work):
-    guide("open", work.repo, "--evaluate", "--no-browser")
-    assert work.plan.data is None and work.guide.state()["mode"] == "evaluate"  # an empty plan is not in its way
-    assert "shows the audit of" in guide("open", work.repo, "--no-browser").stdout and work.plan.data["phase"] == "audit"
+    guide("open", work.repo, "--data", "--no-browser")
+    assert work.plan.data is None and work.guide.state()["mode"] == "data"  # an empty plan is not in its way
+    assert "shows the audit of" in guide("open", work.repo, "--no-browser").stdout and work.plan.data["phase"] == "audit" and work.guide.state()["mode"] == "audit"
     work.guide.reset(evaluating=True)
     assert work.plan.data is None
 
@@ -810,8 +814,13 @@ def test_a_plan_under_way_stays_when_its_feature_is_reviewed(approved):
 def test_after_a_clear_claude_hears_of_an_audit_from_the_page(empty):
     assert resume(empty.repo) == ""
     ask_audit(empty)
-    assert "repo-evals-auditor:audit" in resume(empty.repo)
+    assert "repo-evals-auditor:implement" in resume(empty.repo)  # this audit is the first part of the full run
     empty.guide.reset()
-    assert "repo-evals-auditor:audit" in resume(empty.repo)
+    assert "repo-evals-auditor:implement" in resume(empty.repo)
+    empty.guide.update(full=False)
+    assert "repo-evals-auditor:audit" in resume(empty.repo)  # only an audit was wanted
+    empty.guide.update(full=True)
     make_audit(empty)
+    assert "repo-evals-auditor:implement" in resume(empty.repo)  # the first run goes on with the plan
+    empty.say("scope")
     assert resume(empty.repo) == ""
